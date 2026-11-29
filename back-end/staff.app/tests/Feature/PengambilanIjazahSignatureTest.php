@@ -781,4 +781,112 @@ class PengambilanIjazahSignatureTest extends TestCase
         $this->assertSame('pending', $extSteps[1]['status']);
         $this->assertSame('approved', $extSteps[2]['status']);
     }
+
+    public function test_tanggal_diberlakukan_filters_external_api_and_marks_legacy_rows_in_internal_table(): void
+    {
+        $user = $this->createAdminUser();
+
+        $formOld = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa Lama',
+            'nim' => '20227701',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen Lama',
+            'judul_skripsi' => 'Judul Lama',
+            'tanggal_sidang' => '2026-11-01',
+            'status' => 'pending',
+        ]);
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formOld->id)
+            ->update([
+                'created_at' => '2026-11-10 10:00:00',
+                'updated_at' => '2026-11-10 10:00:00',
+            ]);
+
+        $formNew = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa Baru',
+            'nim' => '20227702',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen Baru',
+            'judul_skripsi' => 'Judul Baru',
+            'tanggal_sidang' => '2026-11-01', // tanggal_sidang lama tetap masuk selama created_at >= tanggal_diberlakukan
+            'status' => 'pending',
+        ]);
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formNew->id)
+            ->update([
+                'created_at' => '2026-11-25 10:00:00',
+                'updated_at' => '2026-11-25 10:00:00',
+            ]);
+
+        $saveCfg = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/form-pengambilan-ijazah/integration-config', [
+                'tanggal_diberlakukan' => '2026-11-20',
+            ]);
+        $saveCfg->assertStatus(200)
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20');
+
+        $apiKey = $saveCfg->json('data.api_key');
+
+        // Internal table index retains both rows and flags pre-cutoff row
+        $internalIndex = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/form-pengambilan-ijazah');
+        $internalIndex->assertStatus(200)
+            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.total', 2);
+
+        $rows = collect($internalIndex->json('data.data'))->keyBy('id');
+        $this->assertFalse($rows[$formOld->id]['is_timeline_active']);
+        $this->assertSame([], $rows[$formOld->id]['signatures']);
+        $this->assertTrue($rows[$formNew->id]['is_timeline_active']);
+        $this->assertCount(4, $rows[$formNew->id]['signatures']);
+
+        // downloadPdf on pre-cutoff row blocked (422)
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/form-pengambilan-ijazah/download-pdf/{$formOld->id}")
+            ->assertStatus(422);
+
+        // External list ONLY exposes records with created_at >= 2026-11-20
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formNew->id);
+
+        // External show / sign / revoke / by-nim on pre-cutoff record return 404
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/form-pengambilan-ijazah/{$formOld->id}")
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah/by-nim/20227701')
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/form-pengambilan-ijazah/{$formOld->id}/sign", ['step_key' => 'keuangan_pondok'])
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson('/api/external/form-pengambilan-ijazah/by-nim/20227701/sign', ['step_key' => 'keuangan_pondok'])
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/form-pengambilan-ijazah/{$formOld->id}/revoke", ['step_key' => 'keuangan_pondok'])
+            ->assertStatus(404);
+
+        // Active record can be signed normally via external API
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson('/api/external/form-pengambilan-ijazah/by-nim/20227702/sign', [
+                'step_key' => 'keuangan_pondok',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('data.form.signed_count', 1);
+
+        // Resetting tanggal_diberlakukan = null restores all records
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/form-pengambilan-ijazah/integration-config', ['tanggal_diberlakukan' => null])
+            ->assertStatus(200)
+            ->assertJsonPath('data.tanggal_diberlakukan', null);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+    }
 }

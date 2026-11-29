@@ -700,4 +700,97 @@ class Sk6SignatureTest extends TestCase
         $this->assertSame(['kaprodi', 'kkn', 'keamanan', 'baku_kabag', 'baku_aupk', 'idaroh_syuun', 'warek_1'], array_column($cfgSteps, 'step_key'));
         $this->assertSame('Wakil Rektor 1', $cfgSteps[6]['title']);
     }
+
+    public function test_tanggal_diberlakukan_filters_external_api_and_marks_legacy_rows_in_internal_table(): void
+    {
+        [$user, $prodi, $sk6Old] = $this->seedSk6Scenario();
+        $sk6Old->update(['tanggal' => '2026-11-10']);
+
+        $sk6New = SuratKeterangan6::create([
+            'nama_mhs' => 'Ahmad Fauzi Baru',
+            'nim' => '202285290001',
+            'tanggal' => '2026-11-25',
+            'prodi_id' => $prodi->id,
+            'surat_keterangan_lulus_mata_kuliah_id' => $sk6Old->surat_keterangan_lulus_mata_kuliah_id,
+            'surat_keterangan_administrasi_keuangan_id' => $sk6Old->surat_keterangan_administrasi_keuangan_id,
+            'surat_keterangan_tasma_kkn_ppl_id' => $sk6Old->surat_keterangan_tasma_kkn_ppl_id,
+            'surat_keterangan_ujian_komprehensif_diniyah_id' => $sk6Old->surat_keterangan_ujian_komprehensif_diniyah_id,
+            'surat_keterangan_qismul_aman_id' => $sk6Old->surat_keterangan_qismul_aman_id,
+        ]);
+
+        // Set tanggal_diberlakukan = 2026-11-20 via internal config endpoint
+        $saveCfg = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/sk6/integration-config', [
+                'tanggal_diberlakukan' => '2026-11-20',
+            ]);
+        $saveCfg->assertStatus(200)
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20');
+
+        $apiKey = $saveCfg->json('data.api_key');
+
+        // Internal table index keeps both rows, marking pre-cutoff as is_timeline_active=false
+        $internalIndex = $this->actingAs($user, 'sanctum')->getJson('/api/sk6');
+        $internalIndex->assertStatus(200)
+            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.total', 2);
+
+        $rows = collect($internalIndex->json('data.data'))->keyBy('id');
+        $this->assertFalse($rows[$sk6Old->id]['is_timeline_active']);
+        $this->assertSame([], $rows[$sk6Old->id]['signatures']);
+        $this->assertTrue($rows[$sk6New->id]['is_timeline_active']);
+        $this->assertCount(6, $rows[$sk6New->id]['signatures']);
+
+        // Internal confirm / downloadPdf on pre-cutoff row blocked (422)
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/sk6/{$sk6Old->id}/signatures/keamanan/confirm")
+            ->assertStatus(422);
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/sk6/download-pdf/{$sk6Old->id}")
+            ->assertStatus(422);
+
+        // External list ONLY exposes records >= 2026-11-20
+        $extList = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6');
+        $extList->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6New->id);
+
+        // External show / sign / revoke on pre-cutoff ID return 404
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/sk6/{$sk6Old->id}")
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6Old->id}/sign", ['step_key' => 'kaprodi'])
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6Old->id}/revoke", ['step_key' => 'kaprodi'])
+            ->assertStatus(404);
+
+        // by-nim returns active record (even if old & new share NIM)
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6/by-nim/202285290001')
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $sk6New->id);
+
+        // NIM with only pre-cutoff record returns 404
+        $sk6New->update(['nim' => '202285290099']);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6/by-nim/202285290001')
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson('/api/external/sk6/by-nim/202285290001/sign', ['step_key' => 'kaprodi'])
+            ->assertStatus(404);
+
+        // Resetting tanggal_diberlakukan = null makes all records visible again
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/sk6/integration-config', ['tanggal_diberlakukan' => null])
+            ->assertStatus(200)
+            ->assertJsonPath('data.tanggal_diberlakukan', null);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+    }
 }

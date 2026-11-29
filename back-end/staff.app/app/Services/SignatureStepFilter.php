@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -187,6 +188,82 @@ class SignatureStepFilter
                 );
             }
         }
+    }
+
+    /**
+     * Normalize a record date/datetime value into YYYY-MM-DD.
+     */
+    public static function normalizeDateString(mixed $value): ?string
+    {
+        if (empty($value)) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Format YYYY-MM-DD into readable Indonesian date (e.g. "29 November 2026").
+     */
+    public static function formatEffectiveDateIndonesian(?string $effectiveDate): ?string
+    {
+        if (empty($effectiveDate)) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($effectiveDate)->locale('id')->translatedFormat('d F Y');
+        } catch (\Throwable) {
+            return $effectiveDate;
+        }
+    }
+
+    /**
+     * Determine whether a record's reference date meets the configured cutoff date (>=).
+     */
+    public static function isDateEffective(?string $effectiveDate, mixed $recordDate): bool
+    {
+        if (empty($effectiveDate)) {
+            return true;
+        }
+
+        $normalized = self::normalizeDateString($recordDate);
+        if ($normalized === null) {
+            return false;
+        }
+
+        return $normalized >= $effectiveDate;
+    }
+
+    /**
+     * Filter an Eloquent query to records on or after $effectiveDate.
+     */
+    public static function applyEffectiveDateFilter(
+        Builder $query,
+        ?string $effectiveDate,
+        string $column = 'created_at',
+        ?string $fallbackColumn = null
+    ): void {
+        if (empty($effectiveDate)) {
+            return;
+        }
+
+        if ($fallbackColumn !== null) {
+            $query->where(function (Builder $q) use ($effectiveDate, $column, $fallbackColumn) {
+                $q->where(function (Builder $sub) use ($effectiveDate, $column) {
+                    $sub->whereNotNull($column)->whereDate($column, '>=', $effectiveDate);
+                })->orWhere(function (Builder $sub) use ($effectiveDate, $column, $fallbackColumn) {
+                    $sub->whereNull($column)->whereDate($fallbackColumn, '>=', $effectiveDate);
+                });
+            });
+            return;
+        }
+
+        $query->whereDate($column, '>=', $effectiveDate);
     }
 
     private static function wherePreviousStepsApproved(Builder $query, string $stepKey, array $stepOrder): void

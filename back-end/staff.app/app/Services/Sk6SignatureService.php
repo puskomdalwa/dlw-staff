@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Jobs\UploudSuratToDrive;
+use App\Models\IntegrationApiKey;
 use App\Models\Prodi;
 use App\Models\SettingJabatan;
 use App\Models\Sk6Signature;
@@ -19,6 +20,8 @@ use Illuminate\Support\Str;
 
 class Sk6SignatureService
 {
+    public const SERVICE_KEY = 'sk6_external';
+
     public const STEP_ORDER = [
         'kaprodi' => 1,
         'kkn' => 2,
@@ -50,6 +53,28 @@ class Sk6SignatureService
     public function isStaffSignableStep(string $stepKey): bool
     {
         return in_array($stepKey, self::STAFF_SIGNABLE_STEPS, true);
+    }
+
+    public function getEffectiveDate(): ?string
+    {
+        return IntegrationApiKey::getEffectiveDateForService(self::SERVICE_KEY);
+    }
+
+    public function getEffectiveDateFormatted(?string $effectiveDate = null): ?string
+    {
+        $date = $effectiveDate ?? $this->getEffectiveDate();
+        return SignatureStepFilter::formatEffectiveDateIndonesian($date);
+    }
+
+    public function getRecordEffectiveDate(SuratKeterangan6 $sk6): ?string
+    {
+        return SignatureStepFilter::normalizeDateString($sk6->tanggal ?: $sk6->created_at);
+    }
+
+    public function isTimelineActive(SuratKeterangan6 $sk6, ?string $effectiveDate = null): bool
+    {
+        $cutoff = func_num_args() >= 2 ? $effectiveDate : $this->getEffectiveDate();
+        return SignatureStepFilter::isDateEffective($cutoff, $this->getRecordEffectiveDate($sk6));
     }
 
     /**
@@ -248,15 +273,18 @@ class Sk6SignatureService
 
         $affectedSignatures = 0;
         if ($applyToExisting && !empty($updatedStepKeys)) {
+            $effectiveDate = $this->getEffectiveDate();
             SuratKeterangan6::with([
                 'prodi.tandaTangan',
                 'skAdminKeuangan',
                 'skTasmaKknPpl',
                 'skUjianKomprehensifDiniyah',
                 'skQismulAman',
-            ])->chunkById(100, function ($sk6List) {
+            ])->chunkById(100, function ($sk6List) use ($effectiveDate) {
                 foreach ($sk6List as $sk6) {
-                    $this->ensureStepsForSk6($sk6);
+                    if ($this->isTimelineActive($sk6, $effectiveDate)) {
+                        $this->ensureStepsForSk6($sk6);
+                    }
                 }
             });
 

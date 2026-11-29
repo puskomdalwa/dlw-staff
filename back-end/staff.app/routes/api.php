@@ -317,6 +317,7 @@ Route::delete('/setting-jabatan/{id}', [\App\Http\Controllers\Api\SettingJabatan
 
 // SK6 Routes
 Route::get('/sk6/integration-config', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'integrationConfig'])->middleware('auth:sanctum');
+Route::post('/sk6/integration-config', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'updateIntegrationConfig'])->middleware('auth:sanctum');
 Route::post('/sk6/integration-config/regenerate', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'regenerateApiKey'])->middleware('auth:sanctum');
 Route::get('/sk6/signer-defaults', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'getSignerDefaults'])->middleware('auth:sanctum');
 Route::post('/sk6/signer-defaults', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'updateSignerDefaults'])->middleware('auth:sanctum');
@@ -368,6 +369,7 @@ Route::get('/pengumuman-akademik/download-pdf/{id}', [\App\Http\Controllers\Api\
 
 // Form Pengambilan Ijazah Routes (Admin)
 Route::get('/form-pengambilan-ijazah/integration-config', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'integrationConfig'])->middleware('auth:sanctum');
+Route::post('/form-pengambilan-ijazah/integration-config', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'updateIntegrationConfig'])->middleware('auth:sanctum');
 Route::post('/form-pengambilan-ijazah/integration-config/regenerate', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'regenerateApiKey'])->middleware('auth:sanctum');
 Route::get('/form-pengambilan-ijazah/signer-defaults', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'getSignerDefaults'])->middleware('auth:sanctum');
 Route::post('/form-pengambilan-ijazah/signer-defaults', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'updateSignerDefaults'])->middleware('auth:sanctum');

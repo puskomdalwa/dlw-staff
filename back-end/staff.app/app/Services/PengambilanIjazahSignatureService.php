@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\UploudSuratToDrive;
 use App\Models\FormPengambilanIjazah;
+use App\Models\IntegrationApiKey;
 use App\Models\PengambilanIjazahSignature;
 use App\Models\PengambilanIjazahSignerDefault;
 use App\Models\SettingJabatan;
@@ -15,6 +16,8 @@ use Illuminate\Support\Str;
 
 class PengambilanIjazahSignatureService
 {
+    public const SERVICE_KEY = 'pengambilan_ijazah_external';
+
     public const STEP_ORDER = [
         'keuangan_pondok' => 1,
         'baku_kabag' => 2,
@@ -40,6 +43,28 @@ class PengambilanIjazahSignatureService
     public function isStaffSignableStep(string $stepKey): bool
     {
         return in_array($stepKey, self::STAFF_SIGNABLE_STEPS, true);
+    }
+
+    public function getEffectiveDate(): ?string
+    {
+        return IntegrationApiKey::getEffectiveDateForService(self::SERVICE_KEY);
+    }
+
+    public function getEffectiveDateFormatted(?string $effectiveDate = null): ?string
+    {
+        $date = $effectiveDate ?? $this->getEffectiveDate();
+        return SignatureStepFilter::formatEffectiveDateIndonesian($date);
+    }
+
+    public function getRecordEffectiveDate(FormPengambilanIjazah $form): ?string
+    {
+        return SignatureStepFilter::normalizeDateString($form->created_at);
+    }
+
+    public function isTimelineActive(FormPengambilanIjazah $form, ?string $effectiveDate = null): bool
+    {
+        $cutoff = func_num_args() >= 2 ? $effectiveDate : $this->getEffectiveDate();
+        return SignatureStepFilter::isDateEffective($cutoff, $this->getRecordEffectiveDate($form));
     }
 
     /**
@@ -212,9 +237,12 @@ class PengambilanIjazahSignatureService
 
         $affectedSignatures = 0;
         if ($applyToExisting && !empty($updatedStepKeys)) {
-            FormPengambilanIjazah::select('id')->chunkById(100, function ($forms) {
+            $effectiveDate = $this->getEffectiveDate();
+            FormPengambilanIjazah::select(['id', 'created_at'])->chunkById(100, function ($forms) use ($effectiveDate) {
                 foreach ($forms as $form) {
-                    $this->ensureStepsForForm($form);
+                    if ($this->isTimelineActive($form, $effectiveDate)) {
+                        $this->ensureStepsForForm($form);
+                    }
                 }
             });
 
