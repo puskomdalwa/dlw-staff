@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Services\SignatureStepFilter;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 class IntegrationApiKey extends Model
 {
@@ -56,7 +58,11 @@ class IntegrationApiKey extends Model
      */
     public static function getEffectiveDateForService(string $serviceKey): ?string
     {
+        if (!Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan')) {
+            return null;
+        }
+
         $record = static::where('service_key', $serviceKey)->first();
-        return $record?->tanggal_diberlakukan?->format('Y-m-d');
+        return SignatureStepFilter::normalizeDateString($record?->tanggal_diberlakukan);
     }
 }

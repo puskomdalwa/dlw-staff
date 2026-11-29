@@ -10,6 +10,7 @@ use App\Services\PengambilanIjazahSignatureService;
 use App\Services\SignatureStepFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 class PengambilanIjazahSignatureController extends Controller
@@ -226,14 +227,21 @@ class PengambilanIjazahSignatureController extends Controller
      */
     public function updateIntegrationConfig(Request $request)
     {
+        if (!Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan')) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Kolom tanggal_diberlakukan belum ada di database. Jalankan: php artisan migrate --path=database/migrations/update-start-timeline',
+            ], 422);
+        }
+
         $validator = Validator::make($request->all(), [
-            'tanggal_diberlakukan' => 'nullable|date_format:Y-m-d',
+            'tanggal_diberlakukan' => 'nullable|date',
         ]);
 
         if ($validator->fails()) {
             return response()->json([
                 'status' => false,
-                'message' => 'Format tanggal diberlakukan tidak valid (gunakan YYYY-MM-DD).',
+                'message' => 'Format tanggal diberlakukan tidak valid.',
                 'errors' => $validator->errors(),
             ], 422);
         }
@@ -245,12 +253,12 @@ class PengambilanIjazahSignatureController extends Controller
             Auth::id()
         );
         $effectiveDate = $request->filled('tanggal_diberlakukan')
-            ? trim((string) $request->input('tanggal_diberlakukan'))
+            ? SignatureStepFilter::normalizeDateString($request->input('tanggal_diberlakukan'))
             : null;
 
-        $record->update([
+        $record->forceFill([
             'tanggal_diberlakukan' => $effectiveDate,
-        ]);
+        ])->save();
 
         return response()->json([
             'status' => true,
@@ -263,13 +271,17 @@ class PengambilanIjazahSignatureController extends Controller
 
     private function formatIntegrationConfigData(IntegrationApiKey $record): array
     {
-        $effectiveDate = $record->tanggal_diberlakukan?->format('Y-m-d');
+        $hasColumn = Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan');
+        $effectiveDate = $hasColumn
+            ? SignatureStepFilter::normalizeDateString($record->tanggal_diberlakukan)
+            : null;
 
         return [
             'base_url' => url('/api/external/form-pengambilan-ijazah'),
             'verify_base_url' => url('/verify/form-pengambilan-ijazah'),
             'api_key' => $record->api_key,
             'is_active' => $record->is_active,
+            'has_effective_date_column' => $hasColumn,
             'tanggal_diberlakukan' => $effectiveDate,
             'tanggal_diberlakukan_formatted' => $this->signatureService->getEffectiveDateFormatted($effectiveDate),
             'last_used_at' => $record->last_used_at?->toIso8601String(),

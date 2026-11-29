@@ -416,9 +416,14 @@ export default defineComponent({
     }
 
     async function saveEffectiveDate(reset = false) {
+      if (!reset && !effectiveDateInput.value) {
+        toast.warning("Pilih tanggal diberlakukan terlebih dahulu.");
+        return;
+      }
+
       savingEffectiveDate.value = true;
       try {
-        const targetDate = reset ? null : effectiveDateInput.value || null;
+        const targetDate = reset ? null : effectiveDateInput.value;
         const res = await apiPost("/form-pengambilan-ijazah/integration-config", {
           tanggal_diberlakukan: targetDate,
         });
@@ -438,12 +443,18 @@ export default defineComponent({
           );
           getData();
         } else {
-          toast.error(
-            res.data?.message || "Gagal menyimpan tanggal diberlakukan"
-          );
+          const errMsg =
+            res.data?.message ||
+            (res as any).error?.response?.data?.message ||
+            (res as any).error?.message ||
+            "Gagal menyimpan tanggal diberlakukan";
+          toast.error(errMsg);
         }
-      } catch (e) {
-        toast.error("Terjadi kesalahan saat menyimpan tanggal diberlakukan");
+      } catch (e: any) {
+        toast.error(
+          e?.response?.data?.message ||
+            "Terjadi kesalahan saat menyimpan tanggal diberlakukan"
+        );
       } finally {
         savingEffectiveDate.value = false;
       }
@@ -1713,6 +1724,13 @@ export default defineComponent({
                           : "Semua Data Aktif"
                       }}
                     </span>
+                  </div>
+                  <div
+                    v-if="apiConfig.has_effective_date_column === false"
+                    class="alert alert-warning py-2 px-3 fs-12 mb-2"
+                  >
+                    Kolom database <code>tanggal_diberlakukan</code> belum ditemukan. Jalankan migrasi:
+                    <code>php artisan migrate --path=database/migrations/update-start-timeline</code>
                   </div>
                   <div class="row g-2 align-items-center">
                     <div class="col-md-4">

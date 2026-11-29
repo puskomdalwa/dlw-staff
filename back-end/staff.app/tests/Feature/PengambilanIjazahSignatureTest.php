@@ -824,6 +824,14 @@ class PengambilanIjazahSignatureTest extends TestCase
             ]);
         $saveCfg->assertStatus(200)
             ->assertJsonPath('status', true)
+            ->assertJsonPath('data.has_effective_date_column', true)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20');
+
+        // Re-fetching integration-config via GET must persist tanggal_diberlakukan
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/form-pengambilan-ijazah/integration-config')
+            ->assertStatus(200)
+            ->assertJsonPath('data.has_effective_date_column', true)
             ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20');
 
         $apiKey = $saveCfg->json('data.api_key');
