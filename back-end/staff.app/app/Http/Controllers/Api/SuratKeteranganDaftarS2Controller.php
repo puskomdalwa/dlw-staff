@@ -143,24 +143,10 @@ class SuratKeteranganDaftarS2Controller extends Controller
             $log->user_id       = Auth::user()->id;
             $log->save();
 
-            // Re-fetch record with joins to build the new PDF
-            $data = SuratKeteranganDaftarS2::leftJoin('prodi', 'prodi.id', '=', 'surat_keterangan_daftar_s2.prodi_id')
-                ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'prodi.tanda_tangan_id')
-                ->select(
-                    'surat_keterangan_daftar_s2.*',
-                    'prodi.nama as nama_prodi',
-                    'prodi.alias as alias_prodi',
-                    'prodi.nama_kepala as nama_kepala_prodi',
-                    'prodi.nidn_kepala as nidn_kepala_prodi',
-                    \DB::raw('COALESCE(tanda_tangan.tdd, tanda_tangan.gambar) as ttd')
-                )
-                ->where('surat_keterangan_daftar_s2.id', $s2->id)
-                ->first();
+            $data = $this->fetchRecordForPdf($s2->id);
 
             if ($data) {
-                $staff = 'staff_' . $data->alias_prodi;
-                $key = strtolower($staff);
-                $jabatan = SettingJabatan::with('tandaTangan')->where('kunci_jabatan', $key)->first();
+                $jabatan = $this->resolveStaffJabatan($data);
 
                 $pdfData = $this->buildPdfData($data, $jabatan);
                 $prodiFolder = Auth::user()?->prodi ? Auth::user()->prodi->nama : ($data->nama_prodi ?? 'UMUM');
@@ -326,24 +312,10 @@ class SuratKeteranganDaftarS2Controller extends Controller
             $s2->nidn = $signer['nidn'];
             $s2->save();
 
-            // Re-fetch record with joins to build the new PDF
-            $data = SuratKeteranganDaftarS2::leftJoin('prodi', 'prodi.id', '=', 'surat_keterangan_daftar_s2.prodi_id')
-                ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'prodi.tanda_tangan_id')
-                ->select(
-                    'surat_keterangan_daftar_s2.*',
-                    'prodi.nama as nama_prodi',
-                    'prodi.alias as alias_prodi',
-                    'prodi.nama_kepala as nama_kepala_prodi',
-                    'prodi.nidn_kepala as nidn_kepala_prodi',
-                    \DB::raw('COALESCE(tanda_tangan.tdd, tanda_tangan.gambar) as ttd')
-                )
-                ->where('surat_keterangan_daftar_s2.id', $s2->id)
-                ->first();
+            $data = $this->fetchRecordForPdf($s2->id);
 
             if ($data) {
-                $staff = 'staff_' . $data->alias_prodi;
-                $key = strtolower($staff);
-                $jabatan = SettingJabatan::with('tandaTangan')->where('kunci_jabatan', $key)->first();
+                $jabatan = $this->resolveStaffJabatan($data);
 
                 $pdfData = $this->buildPdfData($data, $jabatan);
                 $prodiFolder = Auth::user()?->prodi ? Auth::user()->prodi->nama : ($data->nama_prodi ?? 'UMUM');
@@ -425,6 +397,35 @@ class SuratKeteranganDaftarS2Controller extends Controller
         }
     }
 
+    private function fetchRecordForPdf(int $id)
+    {
+        return SuratKeteranganDaftarS2::leftJoin('prodi', 'prodi.id', '=', 'surat_keterangan_daftar_s2.prodi_id')
+            ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'prodi.tanda_tangan_id')
+            ->select(
+                'surat_keterangan_daftar_s2.*',
+                'prodi.nama as nama_prodi',
+                'prodi.alias as alias_prodi',
+                'prodi.nama_kepala as nama_kepala_prodi',
+                'prodi.nidn_kepala as nidn_kepala_prodi',
+                \DB::raw("COALESCE(NULLIF(tanda_tangan.tdd, ''), tanda_tangan.gambar) as ttd")
+            )
+            ->where('surat_keterangan_daftar_s2.id', $id)
+            ->first();
+    }
+
+    private function resolveStaffJabatan($data): ?SettingJabatan
+    {
+        $aliasProdi = $data->alias_prodi ?: (Auth::user()?->prodi?->alias ?? '');
+        $aliasKey = strtolower(trim((string) $aliasProdi));
+        if ($aliasKey === '') {
+            return null;
+        }
+
+        return SettingJabatan::with('tandaTangan')
+            ->whereRaw('LOWER(TRIM(kunci_jabatan)) = ?', ['staff_' . $aliasKey])
+            ->first();
+    }
+
     private function buildPdfData($data, $jabatan)
     {
         $stempelBase64 = '';
@@ -433,19 +434,32 @@ class SuratKeteranganDaftarS2Controller extends Controller
         if (isset($data->petanda_tangan) && in_array($data->petanda_tangan, ['ya', 'stempel'])) {
             $stempelPath = base_path('../public_html/img/stempel.png');
             if (file_exists($stempelPath)) {
-                $stempelBase64 = SuratService::getBase64Image($stempelPath);
+                $stempelBase64 = SuratService::getBase64Image($stempelPath, 'image/png') ?? '';
             }
         }
 
         if (isset($data->petanda_tangan) && in_array($data->petanda_tangan, ['ya'])) {
-            $ttdImage = ($jabatan && $jabatan->tandaTangan) ? ($jabatan->tandaTangan->tdd ?? $jabatan->tandaTangan->gambar) : $data->ttd;
+            $ttdImage = null;
+            if ($jabatan && $jabatan->tandaTangan) {
+                $ttdImage = !empty($jabatan->tandaTangan->tdd)
+                    ? $jabatan->tandaTangan->tdd
+                    : ($jabatan->tandaTangan->gambar ?? null);
+            }
+            if (empty($ttdImage)) {
+                $ttdImage = $data->ttd;
+            }
+
             if (!empty($ttdImage)) {
                 if (str_starts_with($ttdImage, 'data:image')) {
                     $tddBase64 = $ttdImage;
                 } else {
-                    $tddPath = base_path('../public_html/' . $ttdImage);
+                    $cleanPath = ltrim($ttdImage, '/');
+                    $tddPath = base_path('../public_html/' . $cleanPath);
+                    if (!file_exists($tddPath)) {
+                        $tddPath = public_path($cleanPath);
+                    }
                     if (file_exists($tddPath)) {
-                        $tddBase64 = SuratService::getBase64Image($tddPath);
+                        $tddBase64 = SuratService::getBase64Image($tddPath) ?? '';
                     }
                 }
             }
@@ -454,7 +468,19 @@ class SuratKeteranganDaftarS2Controller extends Controller
         $kopPath = base_path('../public_html/img/kop.jpg');
         $kopBase64 = SuratService::getBase64Image($kopPath);
 
+        $staffNama = ($jabatan && $jabatan->tandaTangan && !empty($jabatan->tandaTangan->nama))
+            ? $jabatan->tandaTangan->nama
+            : null;
+        $staffNidn = ($jabatan && !empty($jabatan->nidn)) ? $jabatan->nidn : null;
+
+        // Prioritaskan penandatangan Staff Prodi sesuai jabatan "Staff Prodi" di template PDF
+        $finalNama = $staffNama ?: (!empty($data->ketua) ? $data->ketua : $data->nama_kepala_prodi);
+        $finalNidn = $staffNama
+            ? ($staffNidn ?: (!empty($data->nidn) && $data->ketua === $staffNama ? $data->nidn : null))
+            : (!empty($data->nidn) ? $data->nidn : $data->nidn_kepala_prodi);
+
         return [
+            'prodi_id' => $data->prodi_id,
             'nomor_surat' => $data->nomor_surat,
             'nama' => $data->nama_lengkap,
             'nim' => $data->nim,
@@ -463,10 +489,10 @@ class SuratKeteranganDaftarS2Controller extends Controller
             'tanggal_surat' => \App\Services\SuratService::formatTanggalIndonesian($data->tanggal),
             'nama_prodi' => $data->nama_prodi,
             'alias_prodi' => $data->alias_prodi,
-            'ketua' => $data->ketua,
-            'nidn' => $data->nidn,
-            'nama_kepala_prodi' => !empty($data->ketua) ? $data->ketua : (($jabatan && $jabatan->tandaTangan) ? $jabatan->tandaTangan->nama : $data->nama_kepala_prodi),
-            'nidn_kepala_prodi' => !empty($data->nidn) ? $data->nidn : ($jabatan ? $jabatan->nidn : $data->nidn_kepala_prodi),
+            'ketua' => $finalNama,
+            'nidn' => $finalNidn,
+            'nama_kepala_prodi' => $finalNama,
+            'nidn_kepala_prodi' => $finalNidn,
             'kopBase64' => $kopBase64,
             'stempel' => $stempelBase64,
             'petanda_tangan' => $data->petanda_tangan ?? ($petandaTangan ?? 'tidak'),

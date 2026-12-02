@@ -134,12 +134,27 @@
         Demikian surat keterangan ini dibuat, untuk dapat digunakan sebagai syarat mendaftar di Program Magister Pascasarjana UII Dalwa.
     </div>
 
+@php
+    $finalKepala = !empty($ketua) ? $ketua : (!empty($nama_kepala_prodi) ? $nama_kepala_prodi : null);
+    $finalNidn   = !empty($nidn) ? $nidn : (!empty($nidn_kepala_prodi) ? $nidn_kepala_prodi : null);
+    if (empty($finalKepala)) {
+        $fallback = \App\Services\SuratService::resolveSigner('SKMS', [
+            'prodi_id' => $prodi_id ?? null,
+            'ketua'    => $finalKepala,
+            'nidn'     => $finalNidn,
+        ]);
+        if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
+        if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
+    }
+    $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+@endphp
+
     <table class="ttd" width="100%" cellpadding="0" cellspacing="0">
         <tr>
             <td width="55%"></td>
             <td width="45%" style="text-align:left; padding-left: 20px;">
                 Pasuruan, {{ $tanggal_surat }}<br>
-                Staff Prodi {{ $alias_prodi }}<br>
+                Staff Prodi {{ $alias_prodi ?? $prodi ?? '' }}<br>
 
                 <table width="100%" cellpadding="0" cellspacing="0" style="margin-top: -5px; margin-bottom: -15px;">
                     <tr>
@@ -150,33 +165,19 @@
                                 @endif
 
                                 @if(!empty($ttd))
-                                <img src="{{ $ttd }}" style="position: absolute; left: -15px; top: 15px; width: 175px; z-index: 1;">
-
+                                <img src="{{ $ttd }}" style="position: absolute; left: -15px; top: 18px; max-width: 185px; max-height: 80px; object-fit: contain; z-index: 1;">
                                 @endif
                             </div>
                         </td>
                     </tr>
                 </table>
-                @php
-    $finalKepala = !empty($ketua) ? $ketua : (!empty($nama_kepala_prodi) ? $nama_kepala_prodi : null);
-    $finalNidn   = !empty($nidn) ? $nidn : (!empty($nidn_kepala_prodi) ? $nidn_kepala_prodi : null);
-    if (empty($finalKepala) || empty($finalNidn)) {
-        $fallback = \App\Services\SuratService::resolveSigner('SKMS', [
-            'ketua' => $finalKepala,
-            'nidn'  => $finalNidn,
-        ]);
-        if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
-        if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
-    }
-    $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
-@endphp
                 <div class="nama-ttd">
                     {{ $finalKepala }}
                 </div>
                 @if(!empty($finalNidn))
                 <div style="margin-top:2px; font-size:10pt;">NIDN. {{ $finalNidn }}</div>
                 @endif
-</td>
+            </td>
         </tr>
     </table>
 
@@ -231,7 +232,7 @@
             <td width="55%"></td>
             <td width="45%" style="text-align:left; padding-left: 20px;">
                 Pasuruan, {{ $tanggal_surat }}<br>
-                Staff Prodi {{ $alias_prodi }}<br>
+                Staff Prodi {{ $alias_prodi ?? $prodi ?? '' }}<br>
 
                 <table width="100%" cellpadding="0" cellspacing="0" style="margin-top: -5px; margin-bottom: -15px;">
                     <tr>
@@ -242,33 +243,19 @@
                                 @endif
 
                                 @if(!empty($ttd))
-                                <img src="{{ $ttd }}" style="position: absolute; left: -15px; top: 20px; max-width:200px; max-height: 80px; object-fit: contain; z-index: 1;">
-
+                                <img src="{{ $ttd }}" style="position: absolute; left: -15px; top: 18px; max-width: 185px; max-height: 80px; object-fit: contain; z-index: 1;">
                                 @endif
                             </div>
                         </td>
                     </tr>
                 </table>
-                @php
-    $finalKepala = !empty($ketua) ? $ketua : (!empty($nama_kepala_prodi) ? $nama_kepala_prodi : null);
-    $finalNidn   = !empty($nidn) ? $nidn : (!empty($nidn_kepala_prodi) ? $nidn_kepala_prodi : null);
-    if (empty($finalKepala) || empty($finalNidn)) {
-        $fallback = \App\Services\SuratService::resolveSigner('SKMS', [
-            'ketua' => $finalKepala,
-            'nidn'  => $finalNidn,
-        ]);
-        if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
-        if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
-    }
-    $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
-@endphp
                 <div class="nama-ttd">
                     {{ $finalKepala }}
                 </div>
                 @if(!empty($finalNidn))
                 <div style="margin-top:2px; font-size:10pt;">NIDN. {{ $finalNidn }}</div>
                 @endif
-</td>
+            </td>
         </tr>
     </table>
 

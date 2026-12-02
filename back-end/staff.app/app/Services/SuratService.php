@@ -261,7 +261,6 @@ class SuratService
             'SKP'   => 'ketua_tasma',
             'SKQA'  => 'ketua_qismul_aman',
             'STSPM' => 'pengawas_spm',
-            'SKMS'  => 'rektor',
             'PA'    => 'BAAK',
             'SKSS'  => 'BAAK',
         ];
@@ -275,6 +274,36 @@ class SuratService
                 }
                 if (empty($nidn) && !empty($sj->nidn)) {
                     $nidn = $sj->nidn;
+                }
+            }
+        }
+
+        // SKMS (Surat Keterangan Daftar S2) ditandatangani oleh Staff Prodi (staff_{alias_prodi})
+        if ($upperAlias === 'SKMS' && $prodiId) {
+            $prodi = \App\Models\Prodi::find($prodiId);
+            if ($prodi) {
+                $aliasKey = strtolower(trim((string) ($prodi->alias ?? '')));
+                if ($aliasKey !== '') {
+                    $sjStaff = \App\Models\SettingJabatan::with('tandaTangan')
+                        ->whereRaw('LOWER(TRIM(kunci_jabatan)) = ?', ['staff_' . $aliasKey])
+                        ->first();
+                    if ($sjStaff) {
+                        if (empty($ketua) && $sjStaff->tandaTangan && !empty($sjStaff->tandaTangan->nama)) {
+                            $ketua = $sjStaff->tandaTangan->nama;
+                        }
+                        if (empty($nidn) && !empty($sjStaff->nidn)) {
+                            $nidn = $sjStaff->nidn;
+                        }
+                    }
+                }
+                // Fallback ke kepala prodi hanya jika nama penandatangan staff prodi belum tersedia
+                if (empty($ketua)) {
+                    if (!empty($prodi->nama_kepala)) {
+                        $ketua = $prodi->nama_kepala;
+                    }
+                    if (empty($nidn) && !empty($prodi->nidn_kepala)) {
+                        $nidn = $prodi->nidn_kepala;
+                    }
                 }
             }
         }
