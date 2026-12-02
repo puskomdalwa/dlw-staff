@@ -70,14 +70,25 @@ class FormPengambilanIjazahController extends Controller
         );
 
         $paginated = $data->paginate($request->input('limit', 10));
-        $paginated->getCollection()->transform(function (FormPengambilanIjazah $item) {
-            $steps = $this->signatureService->formatTimeline($item, false);
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate);
+
+        $paginated->getCollection()->transform(function (FormPengambilanIjazah $item) use ($effectiveDate, $effectiveDateFormatted) {
+            $isTimelineActive = $this->signatureService->isTimelineActive($item, $effectiveDate);
+            $steps = $isTimelineActive ? $this->signatureService->formatTimeline($item, false, false) : [];
             $signedCount = collect($steps)->where('status', 'approved')->count();
+            $isCompleted = $isTimelineActive ? $this->signatureService->isCompleted($item) : false;
+            $recordDate = $this->signatureService->getRecordEffectiveDate($item);
             // Clear Eloquent relation cache so JSON serializes the formatted timeline array instead of raw models
             $item->unsetRelation('signatures');
+            $item->setAttribute('record_date', $recordDate);
+            $item->setAttribute('record_date_formatted', SignatureStepFilter::formatEffectiveDateIndonesian($recordDate));
+            $item->setAttribute('is_timeline_active', $isTimelineActive);
+            $item->setAttribute('tanggal_diberlakukan', $effectiveDate);
+            $item->setAttribute('tanggal_diberlakukan_formatted', $effectiveDateFormatted);
             $item->setAttribute('signed_count', $signedCount);
             $item->setAttribute('total_steps', count($steps));
-            $item->setAttribute('is_completed', $signedCount === count($steps));
+            $item->setAttribute('is_completed', $isCompleted);
             $item->setAttribute('signatures', $steps);
             return $item;
         });
@@ -85,6 +96,10 @@ class FormPengambilanIjazahController extends Controller
         return response()->json([
             'status' => true,
             'data' => $paginated,
+            'integration_settings' => [
+                'tanggal_diberlakukan' => $effectiveDate,
+                'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
+            ],
             'message' => 'Data berhasil diambil'
         ]);
     }
@@ -123,8 +138,10 @@ class FormPengambilanIjazahController extends Controller
 
             $form = FormPengambilanIjazah::create($validated);
 
-            // Inisialisasi 4 step timeline TTD QR
-            $this->signatureService->ensureStepsForForm($form);
+            // Inisialisasi step timeline TTD QR jika sudah masuk tanggal diberlakukan
+            if ($this->signatureService->isTimelineActive($form)) {
+                $this->signatureService->ensureStepsForForm($form);
+            }
 
             // Generate dan simpan file PDF (Tanpa TTD) secara lokal
             $this->generateAndSavePdf($form->id);
@@ -221,7 +238,10 @@ class FormPengambilanIjazahController extends Controller
                 $validated['jenis_kelamin'] = $form->jenis_kelamin ?? Auth::user()?->jenis_kelamin;
             }
             $form->update($validated);
-            $this->signatureService->ensureStepsForForm($form);
+            $isTimelineActive = $this->signatureService->isTimelineActive($form);
+            if ($isTimelineActive) {
+                $this->signatureService->ensureStepsForForm($form);
+            }
 
             // Re-generate file PDF (Tanpa TTD)
             $this->generateAndSavePdf($form->id);
@@ -233,7 +253,7 @@ class FormPengambilanIjazahController extends Controller
             UploudSuratToDrive::dispatch($form->id, $nameTable, $prodiName, FormPengambilanIjazah::class);
 
             // Jika seluruh 5/5 TTD QR sudah lengkap, regenerate PDF Ber-TTD & antrekan upload Drive versi Ber-TTD
-            if ($this->signatureService->isCompleted($form)) {
+            if ($isTimelineActive && $this->signatureService->isCompleted($form)) {
                 $this->signatureService->regenerateSignedPdf($form);
                 $this->signatureService->queueCompleteDriveUpload($form->fresh());
             }
@@ -325,10 +345,19 @@ class FormPengambilanIjazahController extends Controller
                 return response()->json(['status' => false, 'message' => 'Data tidak ditemukan'], 404);
             }
 
+            $effectiveDate = $this->signatureService->getEffectiveDate();
+            if (!$this->signatureService->isTimelineActive($data, $effectiveDate)) {
+                $formatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+                return response()->json([
+                    'status' => false,
+                    'message' => "Data ini berada sebelum tanggal diberlakukan timeline TTD QR ({$formatted}).",
+                ], 422);
+            }
+
             if (!$this->signatureService->isCompleted($data)) {
                 return response()->json([
                     'status' => false,
-                    'message' => 'Tanda tangan QR belum lengkap (wajib 5/5 terkonfirmasi). Silakan lengkapi di menu Timeline TTD.',
+                    'message' => 'Tanda tangan QR belum lengkap. Silakan lengkapi di menu Timeline TTD.',
                 ], 422);
             }
 

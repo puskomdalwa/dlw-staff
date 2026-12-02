@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Services\SignatureStepFilter;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 class IntegrationApiKey extends Model
 {
@@ -12,6 +14,7 @@ class IntegrationApiKey extends Model
 
     protected $casts = [
         'is_active' => 'boolean',
+        'tanggal_diberlakukan' => 'date:Y-m-d',
         'last_used_at' => 'datetime',
     ];
 
@@ -48,5 +51,18 @@ class IntegrationApiKey extends Model
             'is_active' => true,
             'created_by' => $userId,
         ]);
+    }
+
+    /**
+     * Resolve effective cutoff date (YYYY-MM-DD) for a given external service key.
+     */
+    public static function getEffectiveDateForService(string $serviceKey): ?string
+    {
+        if (!Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan')) {
+            return null;
+        }
+
+        $record = static::where('service_key', $serviceKey)->first();
+        return SignatureStepFilter::normalizeDateString($record?->tanggal_diberlakukan);
     }
 }

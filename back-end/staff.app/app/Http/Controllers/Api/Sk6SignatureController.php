@@ -10,12 +10,13 @@ use App\Services\SignatureStepFilter;
 use App\Services\Sk6SignatureService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 class Sk6SignatureController extends Controller
 {
-    private const STEP_RULE = 'required|in:kaprodi,kkn,keamanan,baku_kabag,baku_aupk,idaroh_syuun';
-    private const STEP_ITEM_RULE = 'string|in:kaprodi,kkn,keamanan,baku_kabag,baku_aupk,idaroh_syuun';
+    private const STEP_RULE = 'required|in:kaprodi,kkn,keamanan,baku_kabag,baku_aupk,idaroh_syuun,warek_1';
+    private const STEP_ITEM_RULE = 'string|in:kaprodi,kkn,keamanan,baku_kabag,baku_aupk,idaroh_syuun,warek_1';
 
     public function __construct(private Sk6SignatureService $signatureService)
     {
@@ -34,7 +35,10 @@ class Sk6SignatureController extends Controller
             ], 404);
         }
 
-        $steps = $this->signatureService->formatTimeline($sk6, true);
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate);
+        $isTimelineActive = $this->signatureService->isTimelineActive($sk6, $effectiveDate);
+        $steps = $isTimelineActive ? $this->signatureService->formatTimeline($sk6, true, false) : [];
         $signedCount = collect($steps)->where('status', 'approved')->count();
 
         return response()->json([
@@ -47,13 +51,19 @@ class Sk6SignatureController extends Controller
                     'prodi_id' => $sk6->prodi_id,
                     'prodi_nama' => $sk6->prodi?->nama,
                     'tanggal' => $sk6->tanggal,
+                    'record_date' => $this->signatureService->getRecordEffectiveDate($sk6),
+                    'is_timeline_active' => $isTimelineActive,
+                    'tanggal_diberlakukan' => $effectiveDate,
+                    'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $signedCount === count($steps),
+                    'is_completed' => $isTimelineActive ? $this->signatureService->isCompleted($sk6) : false,
                 ],
                 'steps' => $steps,
             ],
-            'message' => 'Timeline TTD SK6 berhasil diambil',
+            'message' => $isTimelineActive
+                ? 'Timeline TTD SK6 berhasil diambil'
+                : 'Data SK6 ini berada sebelum tanggal diberlakukan timeline TTD QR',
         ]);
     }
 
@@ -75,6 +85,15 @@ class Sk6SignatureController extends Controller
                 'status' => false,
                 'message' => 'Data SK6 tidak ditemukan',
             ], 404);
+        }
+
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        if (!$this->signatureService->isTimelineActive($sk6, $effectiveDate)) {
+            $formatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+            return response()->json([
+                'status' => false,
+                'message' => "Data SK6 ini berada sebelum tanggal diberlakukan timeline ({$formatted}).",
+            ], 422);
         }
 
         $validator = Validator::make($request->all(), [
@@ -100,7 +119,8 @@ class Sk6SignatureController extends Controller
                 'user_id' => Auth::id(),
             ]);
 
-            $steps = $this->signatureService->formatTimeline($sk6->fresh(), true);
+            $freshSk6 = $sk6->fresh();
+            $steps = $this->signatureService->formatTimeline($freshSk6, true, false);
             $signedCount = collect($steps)->where('status', 'approved')->count();
 
             return response()->json([
@@ -109,7 +129,7 @@ class Sk6SignatureController extends Controller
                     'steps' => $steps,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $signedCount === count($steps),
+                    'is_completed' => $this->signatureService->isCompleted($freshSk6),
                 ],
                 'message' => 'Konfirmasi TTD QR berhasil disimpan',
             ]);
@@ -141,9 +161,19 @@ class Sk6SignatureController extends Controller
             ], 404);
         }
 
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        if (!$this->signatureService->isTimelineActive($sk6, $effectiveDate)) {
+            $formatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+            return response()->json([
+                'status' => false,
+                'message' => "Data SK6 ini berada sebelum tanggal diberlakukan timeline ({$formatted}).",
+            ], 422);
+        }
+
         try {
             $this->signatureService->revokeStep($sk6, $stepKey);
-            $steps = $this->signatureService->formatTimeline($sk6->fresh(), true);
+            $freshSk6 = $sk6->fresh();
+            $steps = $this->signatureService->formatTimeline($freshSk6, true, false);
             $signedCount = collect($steps)->where('status', 'approved')->count();
 
             return response()->json([
@@ -152,7 +182,7 @@ class Sk6SignatureController extends Controller
                     'steps' => $steps,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $signedCount === count($steps),
+                    'is_completed' => $this->signatureService->isCompleted($freshSk6),
                 ],
                 'message' => 'Konfirmasi TTD berhasil dibatalkan',
             ]);
@@ -173,24 +203,80 @@ class Sk6SignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => [
-                'base_url' => url('/api/external/sk6'),
-                'verify_base_url' => url('/verify/sk6'),
-                'api_key' => $record->api_key,
-                'is_active' => $record->is_active,
-                'last_used_at' => $record->last_used_at?->toIso8601String(),
-                'updated_at' => $record->updated_at?->toIso8601String(),
-                'step_keys' => [
-                    ['step_order' => 1, 'step_key' => 'kaprodi', 'title' => 'Ketua Program Studi ({Prodi})'],
-                    ['step_order' => 2, 'step_key' => 'kkn', 'title' => 'Ketua TASMA, KKN & PPL'],
-                    ['step_order' => 3, 'step_key' => 'keamanan', 'title' => 'Ketua Qismul Aman'],
-                    ['step_order' => 4, 'step_key' => 'baku_kabag', 'title' => 'Kabag BAKU'],
-                    ['step_order' => 5, 'step_key' => 'baku_aupk', 'title' => 'Kepala Biro AUPK'],
-                    ['step_order' => 6, 'step_key' => 'idaroh_syuun', 'title' => 'Idaroh Syuun'],
-                ],
-            ],
+            'data' => $this->formatIntegrationConfigData($record),
             'message' => 'Konfigurasi integrasi API SK6 berhasil diambil',
         ]);
+    }
+
+    /**
+     * Internal UI: Update integration settings (such as tanggal_diberlakukan) for SK6.
+     */
+    public function updateIntegrationConfig(Request $request)
+    {
+        if (!Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan')) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Kolom tanggal_diberlakukan belum ada di database. Jalankan: php artisan migrate --path=database/migrations/update-start-timeline',
+            ], 422);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'tanggal_diberlakukan' => 'nullable|date',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Format tanggal diberlakukan tidak valid.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $record = IntegrationApiKey::getOrCreateDefault(Auth::id());
+        $effectiveDate = $request->filled('tanggal_diberlakukan')
+            ? SignatureStepFilter::normalizeDateString($request->input('tanggal_diberlakukan'))
+            : null;
+
+        $record->forceFill([
+            'tanggal_diberlakukan' => $effectiveDate,
+        ])->save();
+
+        return response()->json([
+            'status' => true,
+            'data' => $this->formatIntegrationConfigData($record->fresh()),
+            'message' => $effectiveDate
+                ? 'Tanggal diberlakukan timeline & API SK6 berhasil disimpan.'
+                : 'Pembatasan tanggal diberlakukan SK6 direset (semua data aktif).',
+        ]);
+    }
+
+    private function formatIntegrationConfigData(IntegrationApiKey $record): array
+    {
+        $hasColumn = Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan');
+        $effectiveDate = $hasColumn
+            ? SignatureStepFilter::normalizeDateString($record->tanggal_diberlakukan)
+            : null;
+
+        return [
+            'base_url' => url('/api/external/sk6'),
+            'verify_base_url' => url('/verify/sk6'),
+            'api_key' => $record->api_key,
+            'is_active' => $record->is_active,
+            'has_effective_date_column' => $hasColumn,
+            'tanggal_diberlakukan' => $effectiveDate,
+            'tanggal_diberlakukan_formatted' => $this->signatureService->getEffectiveDateFormatted($effectiveDate),
+            'last_used_at' => $record->last_used_at?->toIso8601String(),
+            'updated_at' => $record->updated_at?->toIso8601String(),
+            'step_keys' => [
+                ['step_order' => 1, 'step_key' => 'kaprodi', 'title' => 'Ketua Program Studi ({Prodi})'],
+                ['step_order' => 2, 'step_key' => 'kkn', 'title' => 'Ketua TASMA, KKN & PPL'],
+                ['step_order' => 3, 'step_key' => 'keamanan', 'title' => 'Ketua Qismul Aman'],
+                ['step_order' => 4, 'step_key' => 'baku_kabag', 'title' => 'Kabag BAKU'],
+                ['step_order' => 5, 'step_key' => 'baku_aupk', 'title' => 'Kepala Biro AUPK'],
+                ['step_order' => 6, 'step_key' => 'idaroh_syuun', 'title' => 'Idaroh Syuun (Tanpa Surat)'],
+                ['step_order' => 7, 'step_key' => 'warek_1', 'title' => 'Wakil Rektor 1'],
+            ],
+        ];
     }
 
     /**
@@ -277,6 +363,13 @@ class Sk6SignatureController extends Controller
         $query = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])
             ->orderByDesc('id');
 
+        SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $this->signatureService->getEffectiveDate(),
+            'tanggal',
+            'created_at'
+        );
+
         if ($request->filled('nim')) {
             $query->where('nim', $request->input('nim'));
         }
@@ -333,7 +426,7 @@ class Sk6SignatureController extends Controller
     public function externalShow($id)
     {
         $sk6 = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])->find($id);
-        if (!$sk6) {
+        if (!$sk6 || !$this->signatureService->isTimelineActive($sk6)) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data SK6 tidak ditemukan',
@@ -352,10 +445,17 @@ class Sk6SignatureController extends Controller
      */
     public function externalShowByNim(string $nim)
     {
-        $sk6 = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])
-            ->where('nim', $nim)
-            ->orderByDesc('id')
-            ->first();
+        $query = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])
+            ->where('nim', $nim);
+
+        SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $this->signatureService->getEffectiveDate(),
+            'tanggal',
+            'created_at'
+        );
+
+        $sk6 = $query->orderByDesc('id')->first();
 
         if (!$sk6) {
             return response()->json([
@@ -377,7 +477,7 @@ class Sk6SignatureController extends Controller
     public function externalSign(Request $request, $id)
     {
         $sk6 = SuratKeterangan6::find($id);
-        if (!$sk6) {
+        if (!$sk6 || !$this->signatureService->isTimelineActive($sk6)) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data SK6 tidak ditemukan',
@@ -392,7 +492,15 @@ class Sk6SignatureController extends Controller
      */
     public function externalSignByNim(Request $request, string $nim)
     {
-        $sk6 = SuratKeterangan6::where('nim', $nim)->orderByDesc('id')->first();
+        $query = SuratKeterangan6::where('nim', $nim);
+        SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $this->signatureService->getEffectiveDate(),
+            'tanggal',
+            'created_at'
+        );
+        $sk6 = $query->orderByDesc('id')->first();
+
         if (!$sk6) {
             return response()->json([
                 'status' => false,
@@ -409,7 +517,7 @@ class Sk6SignatureController extends Controller
     public function externalRevoke(Request $request, $id)
     {
         $sk6 = SuratKeterangan6::find($id);
-        if (!$sk6) {
+        if (!$sk6 || !$this->signatureService->isTimelineActive($sk6)) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data SK6 tidak ditemukan',
@@ -488,7 +596,7 @@ class Sk6SignatureController extends Controller
         ])->where('signature_token', $token)->first();
 
         $timeline = $sig && $sig->suratKeterangan6
-            ? $this->signatureService->formatTimeline($sig->suratKeterangan6, false)
+            ? $this->signatureService->formatTimeline($sig->suratKeterangan6, false, false)
             : [];
 
         return response()->view('verify.sk6', [

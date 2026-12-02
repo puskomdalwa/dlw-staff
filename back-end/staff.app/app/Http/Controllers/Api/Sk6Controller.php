@@ -69,22 +69,32 @@ class Sk6Controller extends Controller
 
         $data = $data->paginate($request->input('limit', 10));
         $signatureService = app(Sk6SignatureService::class);
+        $effectiveDate = $signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $signatureService->getEffectiveDateFormatted($effectiveDate);
 
-        $formattedData = $data->getCollection()->map(function ($item) use ($signatureService) {
-            $steps = $signatureService->formatTimeline($item, false);
+        $formattedData = $data->getCollection()->map(function ($item) use ($signatureService, $effectiveDate, $effectiveDateFormatted) {
+            $isTimelineActive = $signatureService->isTimelineActive($item, $effectiveDate);
+            $steps = $isTimelineActive ? $signatureService->formatTimeline($item, false, false) : [];
             $signedCount = collect($steps)->where('status', 'approved')->count();
+            $recordDate = $signatureService->getRecordEffectiveDate($item);
 
             return [
                 'id' => $item->id,
                 'nama_lengkap' => $item->nama_mhs,
                 'nim' => $item->nim,
                 'prodi_nama' => $item->prodi?->nama,
+                'tanggal' => $item->tanggal,
+                'record_date' => $recordDate,
+                'record_date_formatted' => \App\Services\SignatureStepFilter::formatEffectiveDateIndonesian($recordDate),
+                'is_timeline_active' => $isTimelineActive,
+                'tanggal_diberlakukan' => $effectiveDate,
+                'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
                 'drive_link' => $item->drive_link,
                 'signed_drive_link' => $item->signed_drive_link,
                 'created_at' => $item->created_at,
                 'signed_count' => $signedCount,
                 'total_steps' => count($steps),
-                'is_completed' => $signedCount === count($steps),
+                'is_completed' => $isTimelineActive ? $signatureService->isCompleted($item) : false,
                 'signatures' => $steps,
             ];
         });
@@ -110,6 +120,10 @@ class Sk6Controller extends Controller
         return response()->json([
             'status' => true,
             'data' => $responsePagination,
+            'integration_settings' => [
+                'tanggal_diberlakukan' => $effectiveDate,
+                'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
+            ],
             'message' => 'Data berhasil diambil'
         ]);
     }
@@ -363,7 +377,10 @@ class Sk6Controller extends Controller
                 $pdf->save($path);
 
                 $sk6->update(['local_path' => $path]);
-                app(Sk6SignatureService::class)->ensureStepsForSk6($sk6);
+                $signatureService = app(Sk6SignatureService::class);
+                if ($signatureService->isTimelineActive($sk6)) {
+                    $signatureService->ensureStepsForSk6($sk6);
+                }
 
                 \App\Jobs\UploudSuratToDrive::dispatch($sk6->id, 'Surat Keterangan 6', $sklmkRefetched->nama_prodi, SuratKeterangan6::class);
 
@@ -785,10 +802,12 @@ class Sk6Controller extends Controller
                 \App\Jobs\UploudSuratToDrive::dispatch($sk6->id, 'Surat Keterangan 6', $sklmkRefetched->nama_prodi, SuratKeterangan6::class);
 
                 $signatureService = app(Sk6SignatureService::class);
-                $signatureService->ensureStepsForSk6($sk6);
-                if ($signatureService->isCompleted($sk6)) {
-                    $signatureService->regenerateSignedSk6Pdf($sk6);
-                    $signatureService->queueCompleteDriveUpload($sk6);
+                if ($signatureService->isTimelineActive($sk6)) {
+                    $signatureService->ensureStepsForSk6($sk6);
+                    if ($signatureService->isCompleted($sk6)) {
+                        $signatureService->regenerateSignedSk6Pdf($sk6);
+                        $signatureService->queueCompleteDriveUpload($sk6);
+                    }
                 }
 
                 $this->dispatchGoogleDriveJobs($sk6, $sklmkRefetched->nama_prodi, $path);
@@ -864,10 +883,18 @@ class Sk6Controller extends Controller
             }
 
             $signatureService = app(Sk6SignatureService::class);
+            $effectiveDate = $signatureService->getEffectiveDate();
+            if (!$signatureService->isTimelineActive($data, $effectiveDate)) {
+                $formatted = $signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+                return response()->json([
+                    'status' => false,
+                    'message' => "Data SK 6 ini berada sebelum tanggal diberlakukan timeline TTD QR ({$formatted})."
+                ], 422);
+            }
             if (!$signatureService->isCompleted($data)) {
                 return response()->json([
                     'status' => false,
-                    'message' => 'PDF SK 6 baru dapat diunduh setelah seluruh 6 tanda tangan QR lengkap.'
+                    'message' => 'PDF SK 6 baru dapat diunduh setelah seluruh tanda tangan QR lengkap.'
                 ], 422);
             }
 

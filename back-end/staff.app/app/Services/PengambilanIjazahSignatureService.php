@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\UploudSuratToDrive;
 use App\Models\FormPengambilanIjazah;
+use App\Models\IntegrationApiKey;
 use App\Models\PengambilanIjazahSignature;
 use App\Models\PengambilanIjazahSignerDefault;
 use App\Models\SettingJabatan;
@@ -15,6 +16,8 @@ use Illuminate\Support\Str;
 
 class PengambilanIjazahSignatureService
 {
+    public const SERVICE_KEY = 'pengambilan_ijazah_external';
+
     public const STEP_ORDER = [
         'keuangan_pondok' => 1,
         'baku_kabag' => 2,
@@ -26,18 +29,42 @@ class PengambilanIjazahSignatureService
     public const SHORT_LABELS = [
         'keuangan_pondok' => 'Keu. Pondok',
         'baku_kabag' => 'BAKU Kabag',
-        'baku_aupk' => 'BAKU AUPK',
+        'baku_aupk' => 'BAKU',
         'baak' => 'BAAK',
         'warek_1' => 'Warek I',
     ];
 
-    public const STAFF_SIGNABLE_STEPS = [
-        'keuangan_pondok',
+    public const HIDDEN_TIMELINE_STEPS = [
+        'baku_kabag',
     ];
+
+    public const STAFF_SIGNABLE_STEPS = [];
 
     public function isStaffSignableStep(string $stepKey): bool
     {
         return in_array($stepKey, self::STAFF_SIGNABLE_STEPS, true);
+    }
+
+    public function getEffectiveDate(): ?string
+    {
+        return IntegrationApiKey::getEffectiveDateForService(self::SERVICE_KEY);
+    }
+
+    public function getEffectiveDateFormatted(?string $effectiveDate = null): ?string
+    {
+        $date = $effectiveDate ?? $this->getEffectiveDate();
+        return SignatureStepFilter::formatEffectiveDateIndonesian($date);
+    }
+
+    public function getRecordEffectiveDate(FormPengambilanIjazah $form): ?string
+    {
+        return SignatureStepFilter::normalizeDateString($form->created_at);
+    }
+
+    public function isTimelineActive(FormPengambilanIjazah $form, ?string $effectiveDate = null): bool
+    {
+        $cutoff = func_num_args() >= 2 ? $effectiveDate : $this->getEffectiveDate();
+        return SignatureStepFilter::isDateEffective($cutoff, $this->getRecordEffectiveDate($form));
     }
 
     /**
@@ -210,9 +237,12 @@ class PengambilanIjazahSignatureService
 
         $affectedSignatures = 0;
         if ($applyToExisting && !empty($updatedStepKeys)) {
-            FormPengambilanIjazah::select('id')->chunkById(100, function ($forms) {
+            $effectiveDate = $this->getEffectiveDate();
+            FormPengambilanIjazah::select(['id', 'created_at'])->chunkById(100, function ($forms) use ($effectiveDate) {
                 foreach ($forms as $form) {
-                    $this->ensureStepsForForm($form);
+                    if ($this->isTimelineActive($form, $effectiveDate)) {
+                        $this->ensureStepsForForm($form);
+                    }
                 }
             });
 
@@ -312,15 +342,18 @@ class PengambilanIjazahSignatureService
     /**
      * Format timeline steps for API / UI responses.
      */
-    public function formatTimeline(FormPengambilanIjazah $form, bool $withQrDataUri = false): array
+    public function formatTimeline(FormPengambilanIjazah $form, bool $withQrDataUri = false, bool $includeHidden = true): array
     {
         $steps = $this->ensureStepsForForm($form);
+        if (!$includeHidden) {
+            $steps = $steps->reject(fn (PengambilanIjazahSignature $step) => in_array($step->step_key, self::HIDDEN_TIMELINE_STEPS, true))->values();
+        }
 
-        return $steps->map(function (PengambilanIjazahSignature $step) use ($withQrDataUri) {
+        return $steps->values()->map(function (PengambilanIjazahSignature $step, int $idx) use ($withQrDataUri, $includeHidden) {
             $verifyUrl = url('/verify/form-pengambilan-ijazah/' . $step->signature_token);
             $item = [
                 'id' => $step->id,
-                'step_order' => $step->step_order,
+                'step_order' => $includeHidden ? $step->step_order : ($idx + 1),
                 'step_key' => $step->step_key,
                 'short_label' => self::SHORT_LABELS[$step->step_key] ?? $step->step_key,
                 'title' => $step->title,

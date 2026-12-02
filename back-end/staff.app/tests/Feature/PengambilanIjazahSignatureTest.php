@@ -24,7 +24,10 @@ class PengambilanIjazahSignatureTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['app.url' => 'http://localhost']);
+        config([
+            'app.url' => 'http://localhost',
+            'simkeu.simkeu_url' => null,
+        ]);
         URL::forceRootUrl('http://localhost');
     }
 
@@ -85,21 +88,23 @@ class PengambilanIjazahSignatureTest extends TestCase
                 && $job->isSignedSk6 === false;
         });
 
-        // 2. Index endpoint includes 5-step signature summary
+        // 2. Index endpoint includes 4 visible signature steps (baku_kabag hidden from UI timeline, baku_aupk labeled BAKU)
         $indexRes = $this->actingAs($user, 'sanctum')->getJson('/api/form-pengambilan-ijazah');
         $indexRes->assertStatus(200)
             ->assertJsonPath('data.data.0.id', $form->id)
             ->assertJsonPath('data.data.0.signed_count', 0)
-            ->assertJsonPath('data.data.0.total_steps', 5)
+            ->assertJsonPath('data.data.0.total_steps', 4)
             ->assertJsonPath('data.data.0.is_completed', false);
 
         $indexSteps = $indexRes->json('data.data.0.signatures');
         $this->assertSame(
-            ['keuangan_pondok', 'baku_kabag', 'baku_aupk', 'baak', 'warek_1'],
+            ['keuangan_pondok', 'baku_aupk', 'baak', 'warek_1'],
             array_column($indexSteps, 'step_key')
         );
+        $this->assertSame([1, 2, 3, 4], array_column($indexSteps, 'step_order'));
+        $this->assertSame('BAKU', $indexSteps[1]['short_label']);
         $this->assertSame(
-            [true, false, false, false, false],
+            [false, false, false, false],
             array_column($indexSteps, 'can_sign_in_staff')
         );
 
@@ -119,19 +124,13 @@ class PengambilanIjazahSignatureTest extends TestCase
         // Unauthenticated external access rejected
         $this->getJson('/api/external/form-pengambilan-ijazah')->assertStatus(401);
 
-        // 5. Only Keuangan Pondok can be signed internally from web staff; external steps are blocked (403)
-        $this->actingAs($user, 'sanctum')
-            ->postJson("/api/form-pengambilan-ijazah/{$form->id}/signatures/keuangan_pondok/confirm", [
-                'signer_name' => 'Ust. Keuangan Pondok',
-                'notes' => 'Lunas syahriah & tanggungan pondok',
-            ])
-            ->assertStatus(200)
-            ->assertJsonPath('data.signed_count', 1)
-            ->assertJsonPath('data.is_completed', false);
-
-        foreach (['baku_kabag', 'baku_aupk', 'baak', 'warek_1'] as $externalStep) {
+        // 5. All steps on Form Pengambilan Ijazah are external-only and blocked (403) from web staff
+        foreach (['keuangan_pondok', 'baku_kabag', 'baku_aupk', 'baak', 'warek_1'] as $externalStep) {
             $this->actingAs($user, 'sanctum')
                 ->postJson("/api/form-pengambilan-ijazah/{$form->id}/signatures/{$externalStep}/confirm")
+                ->assertStatus(403);
+            $this->actingAs($user, 'sanctum')
+                ->postJson("/api/form-pengambilan-ijazah/{$form->id}/signatures/{$externalStep}/revoke")
                 ->assertStatus(403);
         }
 
@@ -140,7 +139,18 @@ class PengambilanIjazahSignatureTest extends TestCase
             return $job->isSignedSk6 === true;
         });
 
-        // 6. Sign steps 2, 3, 4 & 5 via External API
+        // 6. Sign steps 1, 2, 3, 4 & 5 via External API
+        $this->withHeaders(['X-API-Key' => $apiKey])
+            ->postJson('/api/external/form-pengambilan-ijazah/by-nim/202285290099/sign', [
+                'step_key' => 'keuangan_pondok',
+                'signer_name' => 'Ust. Keuangan Pondok',
+                'notes' => 'Lunas syahriah & tanggungan pondok',
+                'source' => 'web-pondok',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('data.form.signed_count', 1)
+            ->assertJsonPath('data.form.is_completed', false);
+
         $this->withHeaders(['X-API-Key' => $apiKey])
             ->postJson('/api/external/form-pengambilan-ijazah/by-nim/202285290099/sign', [
                 'step_key' => 'baku_kabag',
@@ -258,12 +268,13 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.total', 1);
 
-        // 11. Verify index returns short_label & is_signed booleans (no raw Eloquent overwrite)
+        // 11. Verify index returns short_label ('BAKU') & is_signed booleans (no raw Eloquent overwrite)
         $indexCheck = $this->actingAs($user, 'sanctum')->getJson('/api/form-pengambilan-ijazah');
         $indexCheck->assertStatus(200)
             ->assertJsonPath('data.data.0.signatures.0.short_label', 'Keu. Pondok')
+            ->assertJsonPath('data.data.0.signatures.1.short_label', 'BAKU')
             ->assertJsonPath('data.data.0.signatures.0.is_signed', true)
-            ->assertJsonPath('data.data.0.signatures.4.is_signed', false);
+            ->assertJsonPath('data.data.0.signatures.3.is_signed', false);
     }
 
     public function test_signer_defaults_can_be_configured_and_applied_across_module_records(): void
@@ -498,7 +509,11 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->assertJsonPath('data.total', 1)
             ->assertJsonPath('data.items.0.id', $formA->id);
 
-        // Internal UI revoke is blocked for external-only steps (403) and allowed for Keuangan Pondok; external API revoke works
+        // Internal UI revoke is blocked for all steps (403); external API revoke works
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/form-pengambilan-ijazah/{$formA->id}/signatures/keuangan_pondok/revoke")
+            ->assertStatus(403);
+
         $this->actingAs($user, 'sanctum')
             ->postJson("/api/form-pengambilan-ijazah/{$formA->id}/signatures/baku_aupk/revoke")
             ->assertStatus(403);
@@ -513,8 +528,8 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.signed_count', 1);
 
-        $this->actingAs($user, 'sanctum')
-            ->postJson("/api/form-pengambilan-ijazah/{$formA->id}/signatures/keuangan_pondok/revoke")
+        $this->withHeaders(['X-API-Key' => $apiKey])
+            ->postJson("/api/external/form-pengambilan-ijazah/{$formA->id}/revoke", ['step_key' => 'keuangan_pondok'])
             ->assertStatus(200)
             ->assertJsonPath('data.signed_count', 0);
 
@@ -740,13 +755,146 @@ class PengambilanIjazahSignatureTest extends TestCase
         $this->assertSame(['keuangan_pondok', 'baku_kabag', 'baku_aupk', 'baak', 'warek_1'], array_column($defaults, 'step_key'));
         $this->assertSame([1, 2, 3, 4, 5], array_column($defaults, 'step_order'));
 
+        // Internal timeline hides baku_kabag (4 visible steps, baku_aupk labeled BAKU)
         $timelineRes = $this->actingAs($user, 'sanctum')->getJson("/api/form-pengambilan-ijazah/{$form->id}/signatures");
         $timelineRes->assertStatus(200);
         $steps = $timelineRes->json('data.steps');
-        $this->assertSame(['keuangan_pondok', 'baku_kabag', 'baku_aupk', 'baak', 'warek_1'], array_column($steps, 'step_key'));
-        $this->assertSame([1, 2, 3, 4, 5], array_column($steps, 'step_order'));
-        $this->assertSame('approved', $steps[2]['status']);
-        $this->assertSame('pij_tok_2', $steps[2]['signature_token']);
-        $this->assertSame('pending', $steps[1]['status']);
+        $this->assertSame(['keuangan_pondok', 'baku_aupk', 'baak', 'warek_1'], array_column($steps, 'step_key'));
+        $this->assertSame([1, 2, 3, 4], array_column($steps, 'step_order'));
+        $this->assertSame('approved', $steps[1]['status']);
+        $this->assertSame('BAKU', $steps[1]['short_label']);
+        $this->assertSame('pij_tok_2', $steps[1]['signature_token']);
+
+        // External API still exposes all 5 steps including baku_kabag
+        $apiKey = IntegrationApiKey::getOrCreateForService(
+            'pengambilan_ijazah_external',
+            'Form Pengambilan Ijazah External Integration',
+            'pij_',
+            $user->id
+        )->api_key;
+        $extRes = $this->withHeaders(['X-API-Key' => $apiKey])
+            ->getJson("/api/external/form-pengambilan-ijazah/{$form->id}");
+        $extRes->assertStatus(200);
+        $extSteps = $extRes->json('data.steps');
+        $this->assertSame(['keuangan_pondok', 'baku_kabag', 'baku_aupk', 'baak', 'warek_1'], array_column($extSteps, 'step_key'));
+        $this->assertSame([1, 2, 3, 4, 5], array_column($extSteps, 'step_order'));
+        $this->assertSame('pending', $extSteps[1]['status']);
+        $this->assertSame('approved', $extSteps[2]['status']);
+    }
+
+    public function test_tanggal_diberlakukan_filters_external_api_and_marks_legacy_rows_in_internal_table(): void
+    {
+        $user = $this->createAdminUser();
+
+        $formOld = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa Lama',
+            'nim' => '20227701',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen Lama',
+            'judul_skripsi' => 'Judul Lama',
+            'tanggal_sidang' => '2026-11-01',
+            'status' => 'pending',
+        ]);
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formOld->id)
+            ->update([
+                'created_at' => '2026-11-10 10:00:00',
+                'updated_at' => '2026-11-10 10:00:00',
+            ]);
+
+        $formNew = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa Baru',
+            'nim' => '20227702',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen Baru',
+            'judul_skripsi' => 'Judul Baru',
+            'tanggal_sidang' => '2026-11-01', // tanggal_sidang lama tetap masuk selama created_at >= tanggal_diberlakukan
+            'status' => 'pending',
+        ]);
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formNew->id)
+            ->update([
+                'created_at' => '2026-11-25 10:00:00',
+                'updated_at' => '2026-11-25 10:00:00',
+            ]);
+
+        $saveCfg = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/form-pengambilan-ijazah/integration-config', [
+                'tanggal_diberlakukan' => '2026-11-20',
+            ]);
+        $saveCfg->assertStatus(200)
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.has_effective_date_column', true)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20');
+
+        // Re-fetching integration-config via GET must persist tanggal_diberlakukan
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/form-pengambilan-ijazah/integration-config')
+            ->assertStatus(200)
+            ->assertJsonPath('data.has_effective_date_column', true)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20');
+
+        $apiKey = $saveCfg->json('data.api_key');
+
+        // Internal table index retains both rows and flags pre-cutoff row
+        $internalIndex = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/form-pengambilan-ijazah');
+        $internalIndex->assertStatus(200)
+            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.total', 2);
+
+        $rows = collect($internalIndex->json('data.data'))->keyBy('id');
+        $this->assertFalse($rows[$formOld->id]['is_timeline_active']);
+        $this->assertSame([], $rows[$formOld->id]['signatures']);
+        $this->assertTrue($rows[$formNew->id]['is_timeline_active']);
+        $this->assertCount(4, $rows[$formNew->id]['signatures']);
+
+        // downloadPdf on pre-cutoff row blocked (422)
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/form-pengambilan-ijazah/download-pdf/{$formOld->id}")
+            ->assertStatus(422);
+
+        // External list ONLY exposes records with created_at >= 2026-11-20
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formNew->id);
+
+        // External show / sign / revoke / by-nim on pre-cutoff record return 404
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/form-pengambilan-ijazah/{$formOld->id}")
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah/by-nim/20227701')
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/form-pengambilan-ijazah/{$formOld->id}/sign", ['step_key' => 'keuangan_pondok'])
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson('/api/external/form-pengambilan-ijazah/by-nim/20227701/sign', ['step_key' => 'keuangan_pondok'])
+            ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/form-pengambilan-ijazah/{$formOld->id}/revoke", ['step_key' => 'keuangan_pondok'])
+            ->assertStatus(404);
+
+        // Active record can be signed normally via external API
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson('/api/external/form-pengambilan-ijazah/by-nim/20227702/sign', [
+                'step_key' => 'keuangan_pondok',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('data.form.signed_count', 1);
+
+        // Resetting tanggal_diberlakukan = null restores all records
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/form-pengambilan-ijazah/integration-config', ['tanggal_diberlakukan' => null])
+            ->assertStatus(200)
+            ->assertJsonPath('data.tanggal_diberlakukan', null);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
     }
 }

@@ -10,6 +10,7 @@ use App\Services\PengambilanIjazahSignatureService;
 use App\Services\SignatureStepFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 class PengambilanIjazahSignatureController extends Controller
@@ -37,7 +38,10 @@ class PengambilanIjazahSignatureController extends Controller
             ], 404);
         }
 
-        $steps = $this->signatureService->formatTimeline($form, true);
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate);
+        $isTimelineActive = $this->signatureService->isTimelineActive($form, $effectiveDate);
+        $steps = $isTimelineActive ? $this->signatureService->formatTimeline($form, true, false) : [];
         $signedCount = collect($steps)->where('status', 'approved')->count();
 
         return response()->json([
@@ -50,15 +54,21 @@ class PengambilanIjazahSignatureController extends Controller
                     'prodi' => $form->prodi,
                     'jenis_kelamin' => $form->jenis_kelamin,
                     'tanggal_sidang' => $form->tanggal_sidang,
+                    'record_date' => $this->signatureService->getRecordEffectiveDate($form),
+                    'is_timeline_active' => $isTimelineActive,
+                    'tanggal_diberlakukan' => $effectiveDate,
+                    'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $signedCount === count($steps),
+                    'is_completed' => $isTimelineActive ? $this->signatureService->isCompleted($form) : false,
                     'drive_link' => $form->drive_link,
                     'signed_drive_link' => $form->signed_drive_link,
                 ],
                 'steps' => $steps,
             ],
-            'message' => 'Timeline TTD Form Pengambilan Ijazah berhasil diambil',
+            'message' => $isTimelineActive
+                ? 'Timeline TTD Form Pengambilan Ijazah berhasil diambil'
+                : 'Data Form Pengambilan Ijazah ini berada sebelum tanggal diberlakukan timeline TTD QR',
         ]);
     }
 
@@ -80,6 +90,15 @@ class PengambilanIjazahSignatureController extends Controller
                 'status' => false,
                 'message' => 'Data Form Pengambilan Ijazah tidak ditemukan',
             ], 404);
+        }
+
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        if (!$this->signatureService->isTimelineActive($form, $effectiveDate)) {
+            $formatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+            return response()->json([
+                'status' => false,
+                'message' => "Data Form Pengambilan Ijazah ini berada sebelum tanggal diberlakukan timeline ({$formatted}).",
+            ], 422);
         }
 
         $validator = Validator::make($request->all(), [
@@ -106,7 +125,7 @@ class PengambilanIjazahSignatureController extends Controller
             ]);
 
             $fresh = $form->fresh();
-            $steps = $this->signatureService->formatTimeline($fresh, true);
+            $steps = $this->signatureService->formatTimeline($fresh, true, false);
             $signedCount = collect($steps)->where('status', 'approved')->count();
 
             return response()->json([
@@ -115,7 +134,7 @@ class PengambilanIjazahSignatureController extends Controller
                     'steps' => $steps,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $signedCount === count($steps),
+                    'is_completed' => $this->signatureService->isCompleted($fresh),
                     'drive_link' => $fresh->drive_link,
                     'signed_drive_link' => $fresh->signed_drive_link,
                 ],
@@ -149,10 +168,19 @@ class PengambilanIjazahSignatureController extends Controller
             ], 404);
         }
 
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        if (!$this->signatureService->isTimelineActive($form, $effectiveDate)) {
+            $formatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+            return response()->json([
+                'status' => false,
+                'message' => "Data Form Pengambilan Ijazah ini berada sebelum tanggal diberlakukan timeline ({$formatted}).",
+            ], 422);
+        }
+
         try {
             $this->signatureService->revokeStep($form, $stepKey);
             $fresh = $form->fresh();
-            $steps = $this->signatureService->formatTimeline($fresh, true);
+            $steps = $this->signatureService->formatTimeline($fresh, true, false);
             $signedCount = collect($steps)->where('status', 'approved')->count();
 
             return response()->json([
@@ -161,7 +189,7 @@ class PengambilanIjazahSignatureController extends Controller
                     'steps' => $steps,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $signedCount === count($steps),
+                    'is_completed' => $this->signatureService->isCompleted($fresh),
                     'drive_link' => $fresh->drive_link,
                     'signed_drive_link' => $fresh->signed_drive_link,
                 ],
@@ -189,23 +217,83 @@ class PengambilanIjazahSignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => [
-                'base_url' => url('/api/external/form-pengambilan-ijazah'),
-                'verify_base_url' => url('/verify/form-pengambilan-ijazah'),
-                'api_key' => $record->api_key,
-                'is_active' => $record->is_active,
-                'last_used_at' => $record->last_used_at?->toIso8601String(),
-                'updated_at' => $record->updated_at?->toIso8601String(),
-                'step_keys' => [
-                    ['step_order' => 1, 'step_key' => 'keuangan_pondok', 'title' => 'Keuangan Pondok'],
-                    ['step_order' => 2, 'step_key' => 'baku_kabag', 'title' => 'Kabag BAKU (Keuangan Jamiah)'],
-                    ['step_order' => 3, 'step_key' => 'baku_aupk', 'title' => 'Kepala Biro AUPK (Keuangan Jamiah)'],
-                    ['step_order' => 4, 'step_key' => 'baak', 'title' => 'Kepala BAAK (Akademik Jamiah)'],
-                    ['step_order' => 5, 'step_key' => 'warek_1', 'title' => 'Wakil Rektor I'],
-                ],
-            ],
+            'data' => $this->formatIntegrationConfigData($record),
             'message' => 'Konfigurasi integrasi API Form Pengambilan Ijazah berhasil diambil',
         ]);
+    }
+
+    /**
+     * Internal UI: Update integration settings (such as tanggal_diberlakukan) for Form Pengambilan Ijazah.
+     */
+    public function updateIntegrationConfig(Request $request)
+    {
+        if (!Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan')) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Kolom tanggal_diberlakukan belum ada di database. Jalankan: php artisan migrate --path=database/migrations/update-start-timeline',
+            ], 422);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'tanggal_diberlakukan' => 'nullable|date',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Format tanggal diberlakukan tidak valid.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $record = IntegrationApiKey::getOrCreateForService(
+            self::SERVICE_KEY,
+            self::SERVICE_NAME,
+            self::KEY_PREFIX,
+            Auth::id()
+        );
+        $effectiveDate = $request->filled('tanggal_diberlakukan')
+            ? SignatureStepFilter::normalizeDateString($request->input('tanggal_diberlakukan'))
+            : null;
+
+        $record->forceFill([
+            'tanggal_diberlakukan' => $effectiveDate,
+        ])->save();
+
+        return response()->json([
+            'status' => true,
+            'data' => $this->formatIntegrationConfigData($record->fresh()),
+            'message' => $effectiveDate
+                ? 'Tanggal diberlakukan timeline & API Form Pengambilan Ijazah berhasil disimpan.'
+                : 'Pembatasan tanggal diberlakukan Form Pengambilan Ijazah direset (semua data aktif).',
+        ]);
+    }
+
+    private function formatIntegrationConfigData(IntegrationApiKey $record): array
+    {
+        $hasColumn = Schema::hasColumn('integration_api_keys', 'tanggal_diberlakukan');
+        $effectiveDate = $hasColumn
+            ? SignatureStepFilter::normalizeDateString($record->tanggal_diberlakukan)
+            : null;
+
+        return [
+            'base_url' => url('/api/external/form-pengambilan-ijazah'),
+            'verify_base_url' => url('/verify/form-pengambilan-ijazah'),
+            'api_key' => $record->api_key,
+            'is_active' => $record->is_active,
+            'has_effective_date_column' => $hasColumn,
+            'tanggal_diberlakukan' => $effectiveDate,
+            'tanggal_diberlakukan_formatted' => $this->signatureService->getEffectiveDateFormatted($effectiveDate),
+            'last_used_at' => $record->last_used_at?->toIso8601String(),
+            'updated_at' => $record->updated_at?->toIso8601String(),
+            'step_keys' => [
+                ['step_order' => 1, 'step_key' => 'keuangan_pondok', 'title' => 'Keuangan Pondok'],
+                ['step_order' => 2, 'step_key' => 'baku_kabag', 'title' => 'Kabag BAKU (Keuangan Jamiah)'],
+                ['step_order' => 3, 'step_key' => 'baku_aupk', 'title' => 'Kepala Biro AUPK (Keuangan Jamiah)'],
+                ['step_order' => 4, 'step_key' => 'baak', 'title' => 'Kepala BAAK (Akademik Jamiah)'],
+                ['step_order' => 5, 'step_key' => 'warek_1', 'title' => 'Wakil Rektor I'],
+            ],
+        ];
     }
 
     /**
@@ -296,6 +384,12 @@ class PengambilanIjazahSignatureController extends Controller
     {
         $query = FormPengambilanIjazah::orderByDesc('id');
 
+        SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $this->signatureService->getEffectiveDate(),
+            'created_at'
+        );
+
         if ($request->filled('nim')) {
             $query->where('nim', $request->input('nim'));
         }
@@ -351,7 +445,7 @@ class PengambilanIjazahSignatureController extends Controller
     public function externalShow($id)
     {
         $form = FormPengambilanIjazah::find($id);
-        if (!$form) {
+        if (!$form || !$this->signatureService->isTimelineActive($form)) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data Form Pengambilan Ijazah tidak ditemukan',
@@ -370,9 +464,13 @@ class PengambilanIjazahSignatureController extends Controller
      */
     public function externalShowByNim(string $nim)
     {
-        $form = FormPengambilanIjazah::where('nim', $nim)
-            ->orderByDesc('id')
-            ->first();
+        $query = FormPengambilanIjazah::where('nim', $nim);
+        SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $this->signatureService->getEffectiveDate(),
+            'created_at'
+        );
+        $form = $query->orderByDesc('id')->first();
 
         if (!$form) {
             return response()->json([
@@ -394,7 +492,7 @@ class PengambilanIjazahSignatureController extends Controller
     public function externalSign(Request $request, $id)
     {
         $form = FormPengambilanIjazah::find($id);
-        if (!$form) {
+        if (!$form || !$this->signatureService->isTimelineActive($form)) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data Form Pengambilan Ijazah tidak ditemukan',
@@ -409,7 +507,14 @@ class PengambilanIjazahSignatureController extends Controller
      */
     public function externalSignByNim(Request $request, string $nim)
     {
-        $form = FormPengambilanIjazah::where('nim', $nim)->orderByDesc('id')->first();
+        $query = FormPengambilanIjazah::where('nim', $nim);
+        SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $this->signatureService->getEffectiveDate(),
+            'created_at'
+        );
+        $form = $query->orderByDesc('id')->first();
+
         if (!$form) {
             return response()->json([
                 'status' => false,
@@ -426,7 +531,7 @@ class PengambilanIjazahSignatureController extends Controller
     public function externalRevoke(Request $request, $id)
     {
         $form = FormPengambilanIjazah::find($id);
-        if (!$form) {
+        if (!$form || !$this->signatureService->isTimelineActive($form)) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data Form Pengambilan Ijazah tidak ditemukan',
@@ -500,7 +605,7 @@ class PengambilanIjazahSignatureController extends Controller
             ->first();
 
         $timeline = $sig && $sig->formPengambilanIjazah
-            ? $this->signatureService->formatTimeline($sig->formPengambilanIjazah, false)
+            ? $this->signatureService->formatTimeline($sig->formPengambilanIjazah, false, false)
             : [];
 
         return response()->view('verify.pengambilan_ijazah', [

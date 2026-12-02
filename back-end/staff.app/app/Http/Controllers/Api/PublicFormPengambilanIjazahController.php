@@ -332,8 +332,11 @@ class PublicFormPengambilanIjazahController extends Controller
             // Simpan data formulir
             $form = FormPengambilanIjazah::create($validated);
 
-            // Inisialisasi 4 step timeline TTD QR
-            app(\App\Services\PengambilanIjazahSignatureService::class)->ensureStepsForForm($form);
+            // Inisialisasi step timeline TTD QR jika sudah masuk tanggal diberlakukan
+            $signatureService = app(\App\Services\PengambilanIjazahSignatureService::class);
+            if ($signatureService->isTimelineActive($form)) {
+                $signatureService->ensureStepsForForm($form);
+            }
 
             // Generate file PDF lokal (Tanpa TTD) ke public_html/pdf/BAAK/Form Pengambilan Ijazah/
             FormPengambilanIjazahController::generateAndSavePdf($form->id);

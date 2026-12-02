@@ -54,11 +54,22 @@ export default defineComponent({
     const showApiModal = ref(false);
     const apiConfigLoading = ref(false);
     const regeneratingKey = ref(false);
+    const savingEffectiveDate = ref(false);
+    const effectiveDateInput = ref("");
+    const effectiveDateBanner = ref<{
+      tanggal_diberlakukan: string | null;
+      tanggal_diberlakukan_formatted: string | null;
+    }>({
+      tanggal_diberlakukan: null,
+      tanggal_diberlakukan_formatted: null,
+    });
     const showRawApiKey = ref(false);
     const apiConfig = ref<any>({
       base_url: "",
       verify_base_url: "",
       api_key: "",
+      tanggal_diberlakukan: null,
+      tanggal_diberlakukan_formatted: null,
       step_keys: [],
     });
 
@@ -194,6 +205,15 @@ export default defineComponent({
         }));
 
         total.value = response.data?.data?.total || 0;
+        if (response.data?.integration_settings) {
+          effectiveDateBanner.value = {
+            tanggal_diberlakukan:
+              response.data.integration_settings.tanggal_diberlakukan || null,
+            tanggal_diberlakukan_formatted:
+              response.data.integration_settings.tanggal_diberlakukan_formatted ||
+              null,
+          };
+        }
       } catch (error) {
       } finally {
         loading.value = false;
@@ -249,7 +269,7 @@ export default defineComponent({
         nim: item.nim,
         prodi: item.prodi || "-",
         signed_count: item.signed_count ?? 0,
-        total_steps: item.total_steps ?? 5,
+        total_steps: item.total_steps ?? 4,
         is_completed: Boolean(item.is_completed),
       };
       try {
@@ -278,7 +298,7 @@ export default defineComponent({
       if (typeof step.can_sign_in_staff === "boolean") {
         return step.can_sign_in_staff;
       }
-      return step.step_key === "keuangan_pondok";
+      return false;
     }
 
     function toggleEditStep(step: any) {
@@ -379,6 +399,12 @@ export default defineComponent({
         const res = await apiGet("/form-pengambilan-ijazah/integration-config");
         if (res.success && res.data?.status) {
           apiConfig.value = res.data.data;
+          effectiveDateInput.value = res.data.data.tanggal_diberlakukan || "";
+          effectiveDateBanner.value = {
+            tanggal_diberlakukan: res.data.data.tanggal_diberlakukan || null,
+            tanggal_diberlakukan_formatted:
+              res.data.data.tanggal_diberlakukan_formatted || null,
+          };
         } else {
           toast.error("Gagal mengambil konfigurasi API");
         }
@@ -386,6 +412,51 @@ export default defineComponent({
         toast.error("Terjadi kesalahan mengambil konfigurasi API");
       } finally {
         apiConfigLoading.value = false;
+      }
+    }
+
+    async function saveEffectiveDate(reset = false) {
+      if (!reset && !effectiveDateInput.value) {
+        toast.warning("Pilih tanggal diberlakukan terlebih dahulu.");
+        return;
+      }
+
+      savingEffectiveDate.value = true;
+      try {
+        const targetDate = reset ? null : effectiveDateInput.value;
+        const res = await apiPost("/form-pengambilan-ijazah/integration-config", {
+          tanggal_diberlakukan: targetDate,
+        });
+        if (res.success && res.data?.status) {
+          apiConfig.value = {
+            ...apiConfig.value,
+            ...res.data.data,
+          };
+          effectiveDateInput.value = res.data.data.tanggal_diberlakukan || "";
+          effectiveDateBanner.value = {
+            tanggal_diberlakukan: res.data.data.tanggal_diberlakukan || null,
+            tanggal_diberlakukan_formatted:
+              res.data.data.tanggal_diberlakukan_formatted || null,
+          };
+          toast.success(
+            res.data.message || "Tanggal diberlakukan berhasil disimpan"
+          );
+          getData();
+        } else {
+          const errMsg =
+            res.data?.message ||
+            (res as any).error?.response?.data?.message ||
+            (res as any).error?.message ||
+            "Gagal menyimpan tanggal diberlakukan";
+          toast.error(errMsg);
+        }
+      } catch (e: any) {
+        toast.error(
+          e?.response?.data?.message ||
+            "Terjadi kesalahan saat menyimpan tanggal diberlakukan"
+        );
+      } finally {
+        savingEffectiveDate.value = false;
       }
     }
 
@@ -720,9 +791,13 @@ export default defineComponent({
       showApiModal,
       apiConfigLoading,
       regeneratingKey,
+      savingEffectiveDate,
+      effectiveDateInput,
+      effectiveDateBanner,
       showRawApiKey,
       apiConfig,
       openApiDocsModal,
+      saveEffectiveDate,
       regenerateApiKey,
       copyText,
       maskedApiKey,
@@ -791,6 +866,12 @@ export default defineComponent({
               @click="openApiDocsModal"
             >
               <i class="ri-key-2-line align-middle me-1"></i> API &amp; Integrasi TTD
+              <span
+                v-if="effectiveDateBanner.tanggal_diberlakukan_formatted"
+                class="badge bg-info text-white ms-1"
+              >
+                Mulai: {{ effectiveDateBanner.tanggal_diberlakukan_formatted }}
+              </span>
             </button>
             <button
               class="btn btn-warning-light btn-wave shadow-sm"
@@ -874,6 +955,25 @@ export default defineComponent({
 
         <template #item-signatures="item">
           <div
+            v-if="item.is_timeline_active === false"
+            class="d-flex flex-column gap-1"
+            style="min-width: 250px"
+          >
+            <span class="badge bg-secondary-transparent text-secondary align-self-start">
+              <i class="ri-information-line me-1"></i>
+              Belum diberlakukan timeline
+            </span>
+            <small class="text-muted fs-11">
+              <span v-if="item.record_date_formatted">
+                Tgl input: {{ item.record_date_formatted }}
+              </span>
+              <span v-if="item.tanggal_diberlakukan_formatted">
+                • Mulai: {{ item.tanggal_diberlakukan_formatted }}
+              </span>
+            </small>
+          </div>
+          <div
+            v-else
             class="d-flex flex-column gap-1 cursor-pointer"
             style="cursor: pointer; min-width: 250px"
             @click="openTimeline(item)"
@@ -883,14 +983,14 @@ export default defineComponent({
               <span
                 class="badge"
                 :class="
-                  (item.signed_count || 0) === (item.total_steps || 5)
+                  (item.signed_count || 0) === (item.total_steps || 4)
                     ? 'bg-success-transparent'
                     : (item.signed_count || 0) > 0
                     ? 'bg-info-transparent'
                     : 'bg-warning-transparent'
                 "
               >
-                {{ item.signed_count || 0 }}/{{ item.total_steps || 5 }} TTD QR
+                {{ item.signed_count || 0 }}/{{ item.total_steps || 4 }} TTD QR
               </span>
               <small class="text-primary fw-medium">Lihat Timeline</small>
             </div>
@@ -933,8 +1033,14 @@ export default defineComponent({
               Tanpa TTD: {{ item.status === 'failed' ? 'gagal upload' : 'proses upload' }}
             </span>
 
+            <span
+              v-if="item.is_timeline_active === false"
+              class="badge bg-secondary-transparent text-secondary"
+            >
+              Belum diberlakukan timeline
+            </span>
             <a
-              v-if="item.is_completed && item.signed_drive_link"
+              v-else-if="item.is_completed && item.signed_drive_link"
               :href="item.signed_drive_link"
               target="_blank"
               class="btn btn-sm btn-success-light"
@@ -946,7 +1052,7 @@ export default defineComponent({
               Ber-TTD: proses upload Drive
             </span>
             <span v-else class="badge bg-light text-muted border">
-              Ber-TTD: {{ item.signed_count || 0 }}/{{ item.total_steps || 5 }}
+              Ber-TTD: {{ item.signed_count || 0 }}/{{ item.total_steps || 4 }}
             </span>
           </div>
         </template>
@@ -954,6 +1060,7 @@ export default defineComponent({
         <template #item-action="item">
           <div class="btn-list">
             <button
+              v-if="item.is_timeline_active !== false"
               class="btn btn-sm btn-icon btn-success-light btn-wave"
               title="Timeline TTD QR"
               @click="openTimeline(item)"
@@ -961,7 +1068,7 @@ export default defineComponent({
               <i class="ri-qr-code-line"></i>
             </button>
             <button
-              v-if="item.is_completed"
+              v-if="item.is_timeline_active !== false && item.is_completed"
               class="btn btn-sm btn-icon btn-info-light btn-wave"
               title="Download PDF (QR Lengkap)"
               @click="download(item)"
@@ -1242,7 +1349,7 @@ export default defineComponent({
                     <span class="fw-semibold fs-13">Progress Konfirmasi TTD</span>
                     <span class="badge bg-primary">
                       {{ activeForm.signed_count || 0 }} /
-                      {{ activeForm.total_steps || 5 }} Terkonfirmasi
+                      {{ activeForm.total_steps || 4 }} Terkonfirmasi
                     </span>
                   </div>
                   <div class="progress" style="height: 8px">
@@ -1252,7 +1359,7 @@ export default defineComponent({
                       :style="{
                         width: `${
                           ((activeForm.signed_count || 0) /
-                            (activeForm.total_steps || 5)) *
+                            (activeForm.total_steps || 4)) *
                           100
                         }%`,
                       }"
@@ -1306,9 +1413,12 @@ export default defineComponent({
                           <div>
                             <div class="d-flex align-items-center gap-2 flex-wrap">
                               <span class="fw-semibold fs-14">
-                                {{ step.title }}
+                                {{ step.step_key === 'baku_aupk' ? 'BAKU' : step.title }}
                               </span>
-                              <span class="badge bg-light text-dark border">
+                              <span
+                                v-if="step.step_key !== 'baku_aupk'"
+                                class="badge bg-light text-dark border"
+                              >
                                 {{ step.step_key }}
                               </span>
                               <span
@@ -1589,6 +1699,73 @@ export default defineComponent({
                     Kirim di header <code>X-API-Key</code> atau
                     <code>Authorization: Bearer &lt;API_KEY&gt;</code>.
                   </small>
+                </div>
+              </div>
+
+              <div class="card border bg-light-subtle shadow-none mb-4">
+                <div class="card-body p-3">
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <div>
+                      <h6 class="fw-semibold mb-0 fs-14">
+                        <i class="ri-calendar-check-line me-1 text-primary"></i>
+                        Tanggal Diberlakukan Timeline &amp; API Eksternal
+                      </h6>
+                      <small class="text-muted">
+                        Data Form Pengambilan Ijazah yang dibuat/diinput mulai dari tanggal ini yang akan tampil di API eksternal &amp; diberlakukan timeline TTD QR. Data sebelumnya akan berstatus <strong>Belum diberlakukan timeline</strong> di tabel.
+                      </small>
+                    </div>
+                    <span
+                      class="badge"
+                      :class="apiConfig.tanggal_diberlakukan ? 'bg-info text-white' : 'bg-secondary-transparent text-secondary'"
+                    >
+                      {{
+                        apiConfig.tanggal_diberlakukan_formatted
+                          ? `Mulai: ${apiConfig.tanggal_diberlakukan_formatted}`
+                          : "Semua Data Aktif"
+                      }}
+                    </span>
+                  </div>
+                  <div
+                    v-if="apiConfig.has_effective_date_column === false"
+                    class="alert alert-warning py-2 px-3 fs-12 mb-2"
+                  >
+                    Kolom database <code>tanggal_diberlakukan</code> belum ditemukan. Jalankan migrasi:
+                    <code>php artisan migrate --path=database/migrations/update-start-timeline</code>
+                  </div>
+                  <div class="row g-2 align-items-center">
+                    <div class="col-md-4">
+                      <input
+                        type="date"
+                        class="form-control form-control-sm"
+                        v-model="effectiveDateInput"
+                      />
+                    </div>
+                    <div class="col-md-auto d-flex gap-2">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-primary"
+                        :disabled="savingEffectiveDate"
+                        @click="saveEffectiveDate(false)"
+                      >
+                        <span
+                          v-if="savingEffectiveDate"
+                          class="spinner-border spinner-border-sm me-1"
+                        ></span>
+                        <i v-else class="ri-save-line me-1"></i>
+                        Simpan Tanggal
+                      </button>
+                      <button
+                        v-if="apiConfig.tanggal_diberlakukan"
+                        type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        :disabled="savingEffectiveDate"
+                        @click="saveEffectiveDate(true)"
+                      >
+                        <i class="ri-refresh-line me-1"></i>
+                        Reset (Semua Data)
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
