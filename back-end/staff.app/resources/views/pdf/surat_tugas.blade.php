@@ -7,7 +7,7 @@
     <style>
         /* ===== PAGE ===== */
         @page {
-            margin: 0cm 2cm 1cm 2cm;
+            margin: 0cm 2cm 0cm 2cm;
         }
 
         body {
@@ -15,6 +15,8 @@
             font-size: 11pt;
             line-height: 1.5;
             color: #000;
+            margin-bottom: 0;
+            padding-bottom: 0;
         }
 
         /* ===== KOP SURAT ===== */
@@ -33,7 +35,8 @@
 
         /* ===== KONTEN ===== */
         .content {
-            padding-bottom: 1cm;
+            margin-bottom: 0;
+            padding-bottom: 0;
         }
 
         .text-center {
