@@ -23,6 +23,7 @@ const props = defineProps({
 const emit = defineEmits(["submit"]);
 
 const listProdi = ref<any[]>([]);
+const hasUserProdi = ref(false);
 
 /* ==========================================================================
    1. MODE IMPORT EXCEL (UNTUK CREATE / TAMBAH DATA BARU)
@@ -135,33 +136,38 @@ function readExcelPreview(file: File) {
 }
 
 function downloadTemplate() {
+  const defaultTemplateProdi =
+    hasUserProdi.value && listProdi.value[0]?.nama
+      ? String(listProdi.value[0].nama).toUpperCase()
+      : "EKONOMI SYARIAH";
+
   const templateData = [
     ["NIM", "NAMA", "PROGRAM_STUDI", "NILAI_SKRIPSI", "JENIS_KELAMIN"],
     [
       "2015.85.29.0109",
       "AHMAD FAWAID",
-      "EKONOMI SYARIAH",
+      defaultTemplateProdi,
       "83,75 / A-",
       "L",
     ],
     [
       "2018.85.29.0033",
       "MUHAMMAD ABDUH",
-      "EKONOMI SYARIAH",
+      defaultTemplateProdi,
       "80 / B+",
       "L",
     ],
     [
       "2021.85.29.0139",
       "CHAIRUL FALAH",
-      "EKONOMI SYARIAH",
+      defaultTemplateProdi,
       "80 / B+",
       "L",
     ],
     [
       "2019.85.29.0045",
       "ACHMAD ABI SYUJA",
-      "EKONOMI SYARIAH",
+      defaultTemplateProdi,
       "90 / A-",
       "L",
     ],
@@ -181,6 +187,15 @@ function downloadTemplate() {
 }
 
 function handleExcelSubmit() {
+  if (!excelForm.prodi_id || Number(excelForm.prodi_id) <= 0) {
+    Swal.fire({
+      icon: "warning",
+      title: "Program Studi Belum Dipilih",
+      text: "Silakan pilih Program Studi Unit terlebih dahulu.",
+    });
+    return;
+  }
+
   if (!selectedExcelFile.value) {
     Swal.fire({
       icon: "warning",
@@ -192,9 +207,7 @@ function handleExcelSubmit() {
 
   const formData = new FormData();
   formData.append("file", selectedExcelFile.value);
-  if (excelForm.prodi_id) {
-    formData.append("prodi_id", String(excelForm.prodi_id));
-  }
+  formData.append("prodi_id", String(excelForm.prodi_id));
   if (excelForm.tanggal) {
     formData.append("tanggal", excelForm.tanggal);
   }
@@ -258,12 +271,26 @@ async function getProdi() {
   try {
     const response = await apiGet(`/get-prodi`);
     if (response.success) {
-      const data = response.data?.data;
-      listProdi.value = Array.isArray(data) ? data : [data];
-      if (listProdi.value.length === 1 && !props.isEdit) {
+      const rawData = response.data?.data ?? response.data;
+      if (Array.isArray(rawData)) {
+        listProdi.value = rawData;
+        hasUserProdi.value = rawData.length === 1;
+      } else if (rawData && typeof rawData === "object") {
+        listProdi.value = [rawData];
+        hasUserProdi.value = true;
+      } else {
+        listProdi.value = [];
+        hasUserProdi.value = false;
+      }
+
+      if (hasUserProdi.value && listProdi.value[0]) {
         const singleProdi = listProdi.value[0];
         excelForm.prodi_id = Number(singleProdi.id);
-        editForm.prodi_id = Number(singleProdi.id);
+        if (!props.isEdit) {
+          editForm.prodi_id = Number(singleProdi.id);
+        }
+      } else if (!props.isEdit) {
+        excelForm.prodi_id = 0;
       }
     }
   } catch (error) {}
@@ -490,11 +517,16 @@ onMounted(() => {
                   <div class="row g-3">
                     <!-- Program Studi Unit -->
                     <div class="col-md-6 col-lg-3">
-                      <label class="form-label small fw-semibold">Program Studi Unit :</label>
+                      <label class="form-label small fw-semibold">
+                        Program Studi Unit
+                        <span v-if="!hasUserProdi" class="text-danger">*</span> :
+                      </label>
                       <select
                         v-model="excelForm.prodi_id"
                         class="form-select form-select-sm"
-                        :disabled="listProdi.length === 1"
+                        :class="{ 'is-invalid': errors?.prodi_id }"
+                        :disabled="hasUserProdi"
+                        :required="!hasUserProdi"
                       >
                         <option :value="0">-- Pilih Prodi Unit --</option>
                         <option
@@ -505,8 +537,11 @@ onMounted(() => {
                           {{ p.nama }} ({{ p.alias }})
                         </option>
                       </select>
+                      <div v-if="errors?.prodi_id" class="invalid-feedback">
+                        {{ errors.prodi_id[0] }}
+                      </div>
                       <div class="form-text fs-11 text-muted">
-                        Digunakan jika kolom PRODI di Excel kosong.
+                        {{ hasUserProdi ? 'Otomatis terisi sesuai Prodi akun yang login.' : 'Wajib dipilih karena akun login tidak terikat Prodi.' }}
                       </div>
                     </div>
 

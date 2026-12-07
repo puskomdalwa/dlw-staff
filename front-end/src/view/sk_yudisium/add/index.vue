@@ -53,12 +53,26 @@ export default defineComponent({
 
           router.push({ path: "/sk-yudisium" });
         } else {
-          if ((response.error as any)?.response?.status === 422) {
-            errors.value = (response.error as any).response.data.errors;
-            toast.error("Validasi gagal, periksa kembali input Anda.");
+          const errResp = (response.error as any)?.response;
+          if (errResp?.status === 422) {
+            errors.value = errResp.data?.errors || {};
+            const firstFieldErr = Object.values(errors.value || {})[0] as any;
+            const detailMsg =
+              errResp.data?.message ||
+              (Array.isArray(firstFieldErr) ? firstFieldErr[0] : firstFieldErr) ||
+              "Validasi gagal, periksa kembali input Anda.";
+            if (isExcelMode) {
+              Swal.fire({
+                icon: "error",
+                title: "Import Gagal",
+                text: detailMsg,
+              });
+            } else {
+              toast.error(detailMsg);
+            }
           } else {
             const errorMsg =
-              (response.error as any)?.response?.data?.message ||
+              errResp?.data?.message ||
               response.data?.message ||
               "Gagal menyimpan data SK Yudisium";
             Swal.fire({

@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'siakad' => [
+        'url' => env('SIAKAD_API_URL', env('SIAKAD_URL', env('SIMKEU_URL'))),
+    ],
+
 ];

@@ -62,10 +62,12 @@ class SkYudisiumController extends Controller
 
         $login = Auth::user()?->prodi;
         if ($login) {
-            $data->where(function ($q) use ($login) {
+            $authId = Auth::id();
+            $data->where(function ($q) use ($login, $authId) {
                 $q->where('sk_yudisium.prodi_id', $login->id)
                     ->orWhere('sk_yudisium.prodi', $login->nama)
-                    ->orWhere('sk_yudisium.prodi', $login->alias);
+                    ->orWhere('sk_yudisium.prodi', $login->alias)
+                    ->when($authId, fn ($sub) => $sub->orWhere('sk_yudisium.user_id', $authId));
             });
         }
 
@@ -739,6 +741,7 @@ class SkYudisiumController extends Controller
             $prodiDisplay = $prodiObj ? $prodiObj->nama : $sk->prodi;
 
             $pdfData = [
+                'prodi_id'        => $sk->prodi_id,
                 'nama_fakultas'   => $namaFakultas,
                 'nomor_surat'     => $sk->nomor_surat ?: '.......................................................',
                 'nama_mhs'        => $sk->nama_mhs,
@@ -789,33 +792,110 @@ class SkYudisiumController extends Controller
     public function import(Request $request)
     {
         try {
-            $validator = Validator::make($request->all(), [
-                'file'           => 'required|file|mimes:xlsx,xls,csv|max:10240',
-                'prodi_id'       => 'nullable',
+            $userProdiId = Auth::user()?->prodi_id;
+            $hasUserProdi = !empty($userProdiId) && (int) $userProdiId > 0;
+
+            $rules = [
+                'file'           => 'required|file|max:10240',
+                'prodi_id'       => $hasUserProdi ? 'nullable' : 'required|integer|min:1|exists:prodi,id',
                 'tanggal'        => 'nullable|date',
                 'nomor_surat'    => 'nullable|string',
                 'no_surat'       => 'nullable|string',
                 'petanda_tangan' => 'nullable|in:ya,tidak,stempel',
-                'ketua' => 'nullable|string|max:255',
-                'nidn' => 'nullable|string|max:255',
-            ]);
+                'ketua'          => 'nullable|string|max:255',
+                'nidn'           => 'nullable|string|max:255',
+            ];
+
+            $messages = [
+                'prodi_id.required' => 'Program Studi Unit wajib dipilih.',
+                'prodi_id.min'      => 'Program Studi Unit wajib dipilih.',
+                'prodi_id.exists'   => 'Program Studi Unit tidak valid.',
+            ];
+
+            $validator = Validator::make($request->all(), $rules, $messages);
 
             if ($validator->fails()) {
                 return response()->json([
                     'status' => false,
-                    'message' => 'Validasi gagal',
+                    'message' => $validator->errors()->first() ?: 'Validasi gagal',
                     'errors' => $validator->errors()
                 ], 422);
             }
 
-            $prodiId = $request->prodi_id;
+            $uploadedFile = $request->file('file');
+            $ext = strtolower($uploadedFile->getClientOriginalExtension());
+            $mime = strtolower((string) $uploadedFile->getMimeType());
+            $allowedExt = ['xlsx', 'xls', 'csv'];
+            $allowedMime = [
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/vnd.ms-excel',
+                'application/zip',
+                'application/x-zip-compressed',
+                'application/octet-stream',
+                'text/csv',
+                'text/plain',
+                'application/csv',
+                'text/x-csv',
+            ];
+
+            if (!in_array($ext, $allowedExt, true) || (!empty($mime) && !in_array($mime, $allowedMime, true))) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Format file tidak didukung. Gunakan file Excel (.xlsx, .xls) atau CSV (.csv).',
+                    'errors' => [
+                        'file' => ['The file field must be a file of type: xlsx, xls, csv.']
+                    ]
+                ], 422);
+            }
+
+            $prodiId = $hasUserProdi
+                ? (int) $userProdiId
+                : (int) $request->prodi_id;
             $tanggal = $request->tanggal ?: date('Y-m-d');
             $petandaTangan = $request->petanda_tangan ?: 'tidak';
             $nomorSurat = $request->nomor_surat ?: $request->no_surat;
             $userId = Auth::id();
 
-            $import = new \App\Imports\SkYudisiumImport($prodiId, $tanggal, $petandaTangan, $nomorSurat, $userId);
-            \Maatwebsite\Excel\Facades\Excel::import($import, $request->file('file'));
+            $import = new \App\Imports\SkYudisiumImport(
+                $prodiId,
+                $tanggal,
+                $petandaTangan,
+                $nomorSurat,
+                $userId,
+                $request->ketua,
+                $request->nidn,
+                $hasUserProdi
+            );
+            \Maatwebsite\Excel\Facades\Excel::import($import, $uploadedFile);
+
+            if ($import->getSuccessCount() === 0) {
+                $detailReasons = array_values(array_filter(array_merge($import->getErrors(), $import->getSkippedRows())));
+                $reasonSummary = !empty($detailReasons)
+                    ? implode('; ', array_slice($detailReasons, 0, 3))
+                    : 'Tidak ada baris mahasiswa valid yang ditemukan di file Excel.';
+
+                return response()->json([
+                    'status' => false,
+                    'message' => "Import SK Yudisium gagal: {$reasonSummary}",
+                    'data' => [
+                        'success' => $import->getSuccessCount(),
+                        'failed'  => $import->getFailedCount(),
+                        'skipped' => $import->getSkippedRows(),
+                        'errors'  => $import->getErrors(),
+                    ]
+                ], 422);
+            }
+
+            // Dispatch upload ke Google Drive setelah transaksi import selesai agar kegagalan Drive tidak me-rollback data DB
+            $firstSavedId = $import->getFirstSavedId();
+            if ($firstSavedId) {
+                try {
+                    $prodiName = $import->getDriveProdiName() ?: 'UMUM';
+                    UploudSuratToDrive::dispatch($firstSavedId, 'SK Yudisium', $prodiName, SkYudisium::class);
+                } catch (\Throwable $driveEx) {
+                    Log::warning('Dispatch UploudSuratToDrive setelah import SK Yudisium gagal: ' . $driveEx->getMessage());
+                }
+            }
 
             return response()->json([
                 'status' => true,
@@ -825,10 +905,14 @@ class SkYudisiumController extends Controller
                     'failed'  => $import->getFailedCount(),
                     'skipped' => $import->getSkippedRows(),
                     'errors'  => $import->getErrors(),
+                    'pdf_generated' => !empty($import->getGeneratedPdfPath()),
                 ]
             ]);
         } catch (\Throwable $th) {
-            Log::error('Gagal melakukan import SK Yudisium: ' . $th->getMessage());
+            Log::error('Gagal melakukan import SK Yudisium: ' . $th->getMessage(), [
+                'file' => $th->getFile(),
+                'line' => $th->getLine(),
+            ]);
             return response()->json([
                 'status' => false,
                 'message' => 'Import gagal: ' . $th->getMessage()
@@ -942,10 +1026,12 @@ class SkYudisiumController extends Controller
             // Scope user prodi jika login
             $login = Auth::user()?->prodi;
             if ($login) {
-                $query->where(function ($q) use ($login) {
+                $authId = Auth::id();
+                $query->where(function ($q) use ($login, $authId) {
                     $q->where('sk_yudisium.prodi_id', $login->id)
                         ->orWhere('sk_yudisium.prodi', $login->nama)
-                        ->orWhere('sk_yudisium.prodi', $login->alias);
+                        ->orWhere('sk_yudisium.prodi', $login->alias)
+                        ->when($authId, fn ($sub) => $sub->orWhere('sk_yudisium.user_id', $authId));
                 });
             }
 
