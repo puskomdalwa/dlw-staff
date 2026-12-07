@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SyncSkYudisiumNilaiToSiakadJob;
 use App\Jobs\UploudSuratToDrive;
 use App\Models\Fakultas;
 use App\Models\FakultasProdi;
@@ -10,14 +11,17 @@ use App\Models\LogSurat;
 use App\Models\NoSurat;
 use App\Models\Prodi;
 use App\Models\SkYudisium;
+use App\Models\SkYudisiumSiakadBatch;
 use App\Models\TandaTangan;
 use App\Services\SuratService;
+use App\Services\TransKrsDetailService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -106,6 +110,65 @@ class SkYudisiumController extends Controller
         }
 
         $data = $data->paginate($request->input('limit', 10));
+
+        if (Schema::hasTable('sk_yudisium_siakad_batches')) {
+            $batchIds = $data->getCollection()->pluck('batch_id')->filter()->unique()->values()->all();
+            $siakadSummaryMap = [];
+
+            if (! empty($batchIds)) {
+                $batchRows = SkYudisiumSiakadBatch::whereIn('batch_id', $batchIds)
+                    ->orderBy('batch_number', 'asc')
+                    ->get([
+                        'id',
+                        'batch_id',
+                        'batch_number',
+                        'total_batches',
+                        'total_items',
+                        'status',
+                        'updated_count',
+                        'not_found_count',
+                    ]);
+
+                foreach ($batchRows->groupBy('batch_id') as $bId => $group) {
+                    $totalBatches = $group->count();
+                    $totalItems = (int) $group->sum('total_items');
+                    $updatedCount = (int) $group->sum('updated_count');
+                    $notFoundCount = (int) $group->sum('not_found_count');
+                    $failedCount = $group->where('status', 'failed')->count();
+                    $partialCount = $group->where('status', 'partial')->count();
+                    $pendingCount = $group->whereIn('status', ['pending', 'processing'])->count();
+                    $successCount = $group->where('status', 'success')->count();
+
+                    $aggStatus = 'success';
+                    if ($pendingCount > 0) {
+                        $aggStatus = 'processing';
+                    } elseif ($failedCount > 0 && $successCount === 0 && $partialCount === 0) {
+                        $aggStatus = 'failed';
+                    } elseif ($failedCount > 0 || $partialCount > 0 || $notFoundCount > 0) {
+                        $aggStatus = 'partial';
+                    }
+
+                    $siakadSummaryMap[$bId] = [
+                        'status' => $aggStatus,
+                        'total_batches' => $totalBatches,
+                        'total_items' => $totalItems,
+                        'updated_count' => $updatedCount,
+                        'not_found_count' => $notFoundCount,
+                        'success_batches' => $successCount,
+                        'partial_batches' => $partialCount,
+                        'failed_batches' => $failedCount,
+                        'pending_batches' => $pendingCount,
+                    ];
+                }
+            }
+
+            $data->getCollection()->transform(function ($row) use ($siakadSummaryMap) {
+                $row->siakad_sync = $row->batch_id && isset($siakadSummaryMap[$row->batch_id])
+                    ? $siakadSummaryMap[$row->batch_id]
+                    : null;
+                return $row;
+            });
+        }
 
         return response()->json([
             'status' => true,
@@ -897,15 +960,30 @@ class SkYudisiumController extends Controller
                 }
             }
 
+            // Sinkronisasi nilai skripsi ke SIAKAD per batch maks 50 data secara langsung (tanpa job/queue) + tracking status
+            $siakadSync = null;
+            $siakadItems = $import->getSiakadNilaiItems();
+            if ($siakadItems !== []) {
+                $siakadSync = $this->dispatchSiakadBatchSync(
+                    $siakadItems,
+                    $import->getBatchId(),
+                    $import->getFirstSavedNomorSurat(),
+                    $import->getFirstSavedProdiId() ?? $prodiId,
+                    $userId
+                );
+            }
+
             return response()->json([
                 'status' => true,
                 'message' => "Import SK Yudisium selesai: {$import->getSuccessCount()} berhasil ditambahkan, {$import->getFailedCount()} gagal/dilewati.",
                 'data' => [
+                    'batch_id' => $import->getBatchId(),
                     'success' => $import->getSuccessCount(),
                     'failed'  => $import->getFailedCount(),
                     'skipped' => $import->getSkippedRows(),
                     'errors'  => $import->getErrors(),
                     'pdf_generated' => !empty($import->getGeneratedPdfPath()),
+                    'siakad_sync' => $siakadSync,
                 ]
             ]);
         } catch (\Throwable $th) {
@@ -1138,5 +1216,279 @@ class SkYudisiumController extends Controller
     public function getAll(Request $request)
     {
         return $this->all($request);
+    }
+
+    /**
+     * Daftar proses & status pengiriman nilai SK Yudisium per-batch ke SIAKAD.
+     */
+    public function siakadBatches(Request $request)
+    {
+        if (! Schema::hasTable('sk_yudisium_siakad_batches')) {
+            return response()->json([
+                'status' => true,
+                'data' => [
+                    'data' => [],
+                    'total' => 0,
+                    'current_page' => 1,
+                    'per_page' => (int) $request->input('limit', 20),
+                ],
+                'summary' => [
+                    'total_batches' => 0,
+                    'total_items' => 0,
+                    'total_updated' => 0,
+                    'pending_count' => 0,
+                    'processing_count' => 0,
+                    'success_count' => 0,
+                    'partial_count' => 0,
+                    'failed_count' => 0,
+                ],
+                'message' => 'Tabel log pengiriman SIAKAD belum dimigrasi.',
+            ]);
+        }
+
+        $query = SkYudisiumSiakadBatch::leftJoin('prodi', 'prodi.id', '=', 'sk_yudisium_siakad_batches.prodi_id')
+            ->leftJoin('users', 'users.id', '=', 'sk_yudisium_siakad_batches.user_id')
+            ->select(
+                'sk_yudisium_siakad_batches.id',
+                'sk_yudisium_siakad_batches.batch_id',
+                'sk_yudisium_siakad_batches.nomor_surat',
+                'sk_yudisium_siakad_batches.prodi_id',
+                'prodi.nama as nama_prodi',
+                'prodi.alias as alias_prodi',
+                'users.name as nama_user',
+                'sk_yudisium_siakad_batches.batch_number',
+                'sk_yudisium_siakad_batches.total_batches',
+                'sk_yudisium_siakad_batches.total_items',
+                'sk_yudisium_siakad_batches.status',
+                'sk_yudisium_siakad_batches.updated_count',
+                'sk_yudisium_siakad_batches.not_found_count',
+                'sk_yudisium_siakad_batches.not_found_nims',
+                'sk_yudisium_siakad_batches.response_message',
+                'sk_yudisium_siakad_batches.http_status',
+                'sk_yudisium_siakad_batches.attempts',
+                'sk_yudisium_siakad_batches.sent_at',
+                'sk_yudisium_siakad_batches.finished_at',
+                'sk_yudisium_siakad_batches.created_at'
+            );
+
+        $login = Auth::user()?->prodi;
+        if ($login) {
+            $authId = Auth::id();
+            $query->where(function ($q) use ($login, $authId) {
+                $q->where('sk_yudisium_siakad_batches.prodi_id', $login->id)
+                    ->when($authId, fn ($sub) => $sub->orWhere('sk_yudisium_siakad_batches.user_id', $authId));
+            });
+        }
+
+        if ($request->filled('batch_id')) {
+            $query->where('sk_yudisium_siakad_batches.batch_id', $request->batch_id);
+        }
+
+        if ($request->filled('status')) {
+            $query->where('sk_yudisium_siakad_batches.status', $request->status);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('sk_yudisium_siakad_batches.batch_id', 'like', "%{$search}%")
+                    ->orWhere('sk_yudisium_siakad_batches.nomor_surat', 'like', "%{$search}%")
+                    ->orWhere('sk_yudisium_siakad_batches.response_message', 'like', "%{$search}%")
+                    ->orWhere('sk_yudisium_siakad_batches.not_found_nims', 'like', "%{$search}%")
+                    ->orWhere('prodi.nama', 'like', "%{$search}%");
+            });
+        }
+
+        $summaryBase = clone $query;
+        $summaryRows = $summaryBase->get([
+            'sk_yudisium_siakad_batches.status',
+            'sk_yudisium_siakad_batches.total_items',
+            'sk_yudisium_siakad_batches.updated_count',
+        ]);
+
+        $summary = [
+            'total_batches' => $summaryRows->count(),
+            'total_items' => (int) $summaryRows->sum('total_items'),
+            'total_updated' => (int) $summaryRows->sum('updated_count'),
+            'pending_count' => $summaryRows->where('status', 'pending')->count(),
+            'processing_count' => $summaryRows->where('status', 'processing')->count(),
+            'success_count' => $summaryRows->where('status', 'success')->count(),
+            'partial_count' => $summaryRows->where('status', 'partial')->count(),
+            'failed_count' => $summaryRows->where('status', 'failed')->count(),
+        ];
+
+        $paginated = $query
+            ->orderBy('sk_yudisium_siakad_batches.id', 'desc')
+            ->paginate((int) $request->input('limit', 20));
+
+        return response()->json([
+            'status' => true,
+            'data' => $paginated,
+            'summary' => $summary,
+            'message' => 'Daftar proses pengiriman SIAKAD berhasil diambil',
+        ]);
+    }
+
+    /**
+     * Daftar batch pengiriman SIAKAD milik satu SK Yudisium tertentu.
+     */
+    public function siakadBatchesBySk($id)
+    {
+        $sk = SkYudisium::find($id);
+        if (! $sk) {
+            return response()->json(['status' => false, 'message' => 'Data tidak ditemukan'], 404);
+        }
+
+        if (! Schema::hasTable('sk_yudisium_siakad_batches') || empty($sk->batch_id)) {
+            return response()->json([
+                'status' => true,
+                'data' => [],
+                'message' => 'Tidak ada log pengiriman SIAKAD.',
+            ]);
+        }
+
+        $batches = SkYudisiumSiakadBatch::where('batch_id', $sk->batch_id)
+            ->orderBy('batch_number', 'asc')
+            ->get([
+                'id',
+                'batch_id',
+                'nomor_surat',
+                'prodi_id',
+                'batch_number',
+                'total_batches',
+                'total_items',
+                'status',
+                'updated_count',
+                'not_found_count',
+                'not_found_nims',
+                'response_message',
+                'http_status',
+                'attempts',
+                'sent_at',
+                'finished_at',
+                'created_at',
+            ]);
+
+        return response()->json([
+            'status' => true,
+            'data' => $batches,
+            'message' => 'Data batch pengiriman SIAKAD berhasil diambil',
+        ]);
+    }
+
+    /**
+     * Kirim ulang (retry) satu batch pengiriman nilai SK Yudisium ke SIAKAD.
+     */
+    public function retrySiakadBatch($batchRecordId)
+    {
+        if (! Schema::hasTable('sk_yudisium_siakad_batches')) {
+            return response()->json(['status' => false, 'message' => 'Tabel batch SIAKAD belum tersedia'], 404);
+        }
+
+        $batch = SkYudisiumSiakadBatch::find($batchRecordId);
+        if (! $batch) {
+            return response()->json(['status' => false, 'message' => 'Batch SIAKAD tidak ditemukan'], 404);
+        }
+
+        $batch->update([
+            'status' => 'pending',
+            'response_message' => 'Menunggu pengiriman ulang melalui queue job...',
+            'finished_at' => null,
+        ]);
+
+        try {
+            SyncSkYudisiumNilaiToSiakadJob::dispatch($batch->id);
+        } catch (\Throwable $e) {
+            Log::warning("Retry batch SIAKAD {$batch->id} gagal saat dispatch: " . $e->getMessage());
+            $batch->update([
+                'status' => 'failed',
+                'response_message' => $e->getMessage(),
+                'finished_at' => now(),
+            ]);
+        }
+
+        $batch->refresh();
+
+        return response()->json([
+            'status' => true,
+            'data' => $batch->makeHidden(['items']),
+            'message' => 'Pengiriman ulang batch ke SIAKAD telah dijalankan.',
+        ]);
+    }
+
+    /**
+     * Pecah item nilai skripsi per 50 data, catat ke tabel tracking batch, lalu dispatch Queue Job per batch.
+     */
+    private function dispatchSiakadBatchSync(
+        array $siakadItems,
+        string $batchId,
+        ?string $nomorSurat,
+        ?int $prodiId,
+        ?int $userId
+    ): array {
+        if (! Schema::hasTable('sk_yudisium_siakad_batches')) {
+            return TransKrsDetailService::storeSkripsiNilaiBulk($siakadItems);
+        }
+
+        $batchSize = TransKrsDetailService::DEFAULT_BATCH_SIZE;
+        $chunks = array_chunk($siakadItems, $batchSize);
+        $totalBatches = count($chunks);
+        $createdIds = [];
+
+        foreach ($chunks as $idx => $chunk) {
+            $batchRecord = SkYudisiumSiakadBatch::create([
+                'batch_id' => $batchId,
+                'nomor_surat' => $nomorSurat,
+                'prodi_id' => $prodiId,
+                'batch_number' => $idx + 1,
+                'total_batches' => $totalBatches,
+                'total_items' => count($chunk),
+                'status' => 'pending',
+                'items' => $chunk,
+                'user_id' => $userId,
+            ]);
+            $createdIds[] = $batchRecord->id;
+
+            try {
+                SyncSkYudisiumNilaiToSiakadJob::dispatch($batchRecord->id);
+            } catch (\Throwable $e) {
+                Log::warning("SyncSkYudisiumNilaiToSiakadJob dispatch/sync error batch #{$batchRecord->batch_number}: " . $e->getMessage());
+                $batchRecord->update([
+                    'status' => 'failed',
+                    'response_message' => $e->getMessage(),
+                    'finished_at' => now(),
+                ]);
+            }
+        }
+
+        $batches = SkYudisiumSiakadBatch::whereIn('id', $createdIds)
+            ->orderBy('batch_number', 'asc')
+            ->get([
+                'id',
+                'batch_id',
+                'batch_number',
+                'total_batches',
+                'total_items',
+                'status',
+                'updated_count',
+                'not_found_count',
+                'not_found_nims',
+                'response_message',
+                'http_status',
+            ]);
+
+        $failedBatches = $batches->where('status', 'failed')->count();
+
+        return [
+            'success' => $failedBatches === 0,
+            'mode' => config('queue.default') === 'sync' ? 'sync' : 'queued',
+            'batch_id' => $batchId,
+            'batch_size' => $batchSize,
+            'total_items' => count($siakadItems),
+            'total_batches' => $totalBatches,
+            'updated_count' => (int) $batches->sum('updated_count'),
+            'not_found_count' => (int) $batches->sum('not_found_count'),
+            'batches' => $batches->toArray(),
+        ];
     }
 }

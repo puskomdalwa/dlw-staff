@@ -457,6 +457,9 @@ Route::match(['get', 'post'], '/public/sk-yudisium/nomor-surat/{nim?}', [\App\Ht
 // SK Yudisium Routes (Admin / Auth)
 Route::get('/sk-yudisium', [\App\Http\Controllers\Api\SkYudisiumController::class, 'index'])->middleware('auth:sanctum');
 Route::post('/sk-yudisium/import', [\App\Http\Controllers\Api\SkYudisiumController::class, 'import'])->middleware('auth:sanctum');
+Route::get('/sk-yudisium/siakad-batches', [\App\Http\Controllers\Api\SkYudisiumController::class, 'siakadBatches'])->middleware('auth:sanctum');
+Route::post('/sk-yudisium/siakad-batches/{batchRecordId}/retry', [\App\Http\Controllers\Api\SkYudisiumController::class, 'retrySiakadBatch'])->middleware('auth:sanctum');
+Route::get('/sk-yudisium/{id}/siakad-batches', [\App\Http\Controllers\Api\SkYudisiumController::class, 'siakadBatchesBySk'])->middleware('auth:sanctum');
 Route::get('/sk-yudisium/{id}/mahasiswa', [\App\Http\Controllers\Api\SkYudisiumController::class, 'getMahasiswa'])->middleware('auth:sanctum');
 Route::get('/sk-yudisium/{id}', [\App\Http\Controllers\Api\SkYudisiumController::class, 'show'])->middleware('auth:sanctum');
 Route::post('/sk-yudisium', [\App\Http\Controllers\Api\SkYudisiumController::class, 'store'])->middleware('auth:sanctum');

@@ -8,6 +8,7 @@ use App\Models\NoSurat;
 use App\Models\Prodi;
 use App\Models\SkYudisium;
 use App\Services\SuratService;
+use App\Services\TransKrsDetailService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,8 +33,11 @@ class SkYudisiumImport implements ToCollection, SkipsEmptyRows
     private $skippedRows = [];
     private $errors = [];
     private ?int $firstSavedId = null;
+    private ?int $firstSavedProdiId = null;
+    private ?string $firstSavedNomorSurat = null;
     private ?string $driveProdiName = null;
     private ?string $generatedPdfPath = null;
+    private array $siakadNilaiItems = [];
 
     /**
      * Cache lookup untuk menghindari query berulang per baris.
@@ -199,7 +203,17 @@ class SkYudisiumImport implements ToCollection, SkipsEmptyRows
                 if (!$firstSavedSk) {
                     $firstSavedSk = $sk;
                     $this->firstSavedId = $sk->id;
+                    $this->firstSavedProdiId = $sk->prodi_id ? (int) $sk->prodi_id : null;
+                    $this->firstSavedNomorSurat = $sk->nomor_surat;
                     $this->driveProdiName = $defaultProdi?->nama ?: ($sk->prodi ?: 'UMUM');
+                }
+
+                $numericNilai = TransKrsDetailService::extractNumericNilai($nilaiSkripsi);
+                if ($numericNilai !== null) {
+                    $this->siakadNilaiItems[] = [
+                        'nim' => $nim,
+                        'nilai_akhir' => $numericNilai,
+                    ];
                 }
 
                 $this->successCount++;
@@ -428,6 +442,16 @@ class SkYudisiumImport implements ToCollection, SkipsEmptyRows
         return $this->firstSavedId;
     }
 
+    public function getFirstSavedProdiId(): ?int
+    {
+        return $this->firstSavedProdiId;
+    }
+
+    public function getFirstSavedNomorSurat(): ?string
+    {
+        return $this->firstSavedNomorSurat;
+    }
+
     public function getDriveProdiName(): ?string
     {
         return $this->driveProdiName;
@@ -436,5 +460,15 @@ class SkYudisiumImport implements ToCollection, SkipsEmptyRows
     public function getGeneratedPdfPath(): ?string
     {
         return $this->generatedPdfPath;
+    }
+
+    /**
+     * Daftar NIM & nilai skripsi numerik yang siap disinkronkan ke API SIAKAD.
+     *
+     * @return array<int, array{nim: string, nilai_akhir: float}>
+     */
+    public function getSiakadNilaiItems(): array
+    {
+        return $this->siakadNilaiItems;
     }
 }

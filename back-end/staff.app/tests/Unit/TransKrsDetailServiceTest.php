@@ -53,31 +53,22 @@ class TransKrsDetailServiceTest extends TestCase
             'https://siakad.example.test/api/transkrsdetail/bulk' => Http::sequence()
                 ->push([
                     'success' => true,
-                    'message' => 'Data nilai Skripsi masuk antrean untuk diproses.',
+                    'message' => 'Proses bulk selesai: 2 berhasil diperbarui, 0 tidak ditemukan.',
                     'data' => [
-                        'batch_id' => 'batch-1',
-                        'status' => 'queued',
-                        'total_items' => 2,
+                        'updated_count' => 2,
+                        'not_found_count' => 0,
+                        'not_found_nims' => [],
                     ],
-                ], 202)
+                ], 200)
                 ->push([
                     'success' => true,
-                    'message' => 'Data nilai Skripsi masuk antrean untuk diproses.',
+                    'message' => 'Proses bulk selesai: 0 berhasil diperbarui, 1 tidak ditemukan.',
                     'data' => [
-                        'batch_id' => 'batch-2',
-                        'status' => 'queued',
-                        'total_items' => 1,
+                        'updated_count' => 0,
+                        'not_found_count' => 1,
+                        'not_found_nims' => ['2026004'],
                     ],
-                ], 202),
-            'https://siakad.example.test/api/transkrsdetail/bulk/batch-1' => Http::response([
-                'success' => true,
-                'data' => [
-                    'batch_id' => 'batch-1',
-                    'status' => 'completed',
-                    'updated_count' => 2,
-                    'not_found_count' => 0,
-                ],
-            ], 200),
+                ], 200),
         ]);
 
         $result = TransKrsDetailService::storeSkripsiNilaiBulk([
@@ -89,13 +80,11 @@ class TransKrsDetailServiceTest extends TestCase
         ], 2);
 
         $this->assertTrue($result['success']);
-        $this->assertSame(['batch-1', 'batch-2'], $result['batch_ids']);
+        $this->assertSame(2, $result['updated_count']);
+        $this->assertSame(1, $result['not_found_count']);
+        $this->assertSame(['2026004'], $result['not_found_nims']);
         $this->assertCount(2, $result['skipped']);
-        $this->assertCount(2, $result['batches']);
-
-        $status = TransKrsDetailService::getBulkStatus('batch-1');
-        $this->assertTrue($status['success']);
-        $this->assertSame('completed', $status['data']['status']);
+        $this->assertCount(2, $result['chunks']);
     }
 
     public function test_crud_helper_methods(): void
@@ -127,5 +116,56 @@ class TransKrsDetailServiceTest extends TestCase
 
         $deleted = TransKrsDetailService::delete(1);
         $this->assertTrue($deleted['success']);
+    }
+
+    public function test_store_skripsi_nilai_bulk_defaults_to_50_items_per_batch_when_over_50(): void
+    {
+        config(['services.siakad.url' => 'https://siakad.example.test/api']);
+
+        $sentBatches = [];
+        Http::fake([
+            'https://siakad.example.test/api/transkrsdetail/bulk' => function (Request $request) use (&$sentBatches) {
+                $items = $request['items'] ?? [];
+                $sentBatches[] = count($items);
+
+                return Http::response([
+                    'success' => true,
+                    'message' => 'OK',
+                    'data' => [
+                        'updated_count' => count($items),
+                        'not_found_count' => 0,
+                        'not_found_nims' => [],
+                    ],
+                ], 200);
+            },
+        ]);
+
+        $items = [];
+        for ($i = 1; $i <= 125; $i++) {
+            $items[] = [
+                'nim' => '2026' . str_pad((string) $i, 4, '0', STR_PAD_LEFT),
+                'nilai_akhir' => 85,
+            ];
+        }
+
+        $result = TransKrsDetailService::storeSkripsiNilaiBulk($items);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(50, $result['batch_size']);
+        $this->assertSame(125, $result['total_items']);
+        $this->assertSame(3, $result['total_batches']);
+        $this->assertSame(125, $result['updated_count']);
+        $this->assertSame([50, 50, 25], $sentBatches);
+    }
+
+    public function test_extract_numeric_nilai_handles_yudisium_formats(): void
+    {
+        $this->assertSame(83.75, TransKrsDetailService::extractNumericNilai('83,75 / A-'));
+        $this->assertSame(80.0, TransKrsDetailService::extractNumericNilai('80 / B+'));
+        $this->assertSame(90.5, TransKrsDetailService::extractNumericNilai('90.5'));
+        $this->assertSame(88.0, TransKrsDetailService::extractNumericNilai(88));
+        $this->assertNull(TransKrsDetailService::extractNumericNilai('-'));
+        $this->assertNull(TransKrsDetailService::extractNumericNilai('A-'));
+        $this->assertNull(TransKrsDetailService::extractNumericNilai(''));
     }
 }

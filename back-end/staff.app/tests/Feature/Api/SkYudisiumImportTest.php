@@ -2,15 +2,18 @@
 
 namespace Tests\Feature\Api;
 
+use App\Jobs\SyncSkYudisiumNilaiToSiakadJob;
 use App\Jobs\UploudSuratToDrive;
 use App\Models\JenisSurat;
 use App\Models\Prodi;
 use App\Models\SettingJabatan;
 use App\Models\SkYudisium;
+use App\Models\SkYudisiumSiakadBatch;
 use App\Models\TandaTangan;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -138,6 +141,28 @@ class SkYudisiumImportTest extends TestCase
             $table->enum('petanda_tangan', ['ya', 'tidak', 'stempel'])->default('tidak');
             $table->string('ketua')->nullable();
             $table->string('nidn')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('sk_yudisium_siakad_batches', function ($table) {
+            $table->id();
+            $table->string('batch_id', 100)->index();
+            $table->string('nomor_surat')->nullable()->index();
+            $table->unsignedInteger('prodi_id')->nullable()->index();
+            $table->unsignedInteger('batch_number')->default(1);
+            $table->unsignedInteger('total_batches')->default(1);
+            $table->unsignedInteger('total_items')->default(0);
+            $table->string('status', 30)->default('pending')->index();
+            $table->unsignedInteger('updated_count')->default(0);
+            $table->unsignedInteger('not_found_count')->default(0);
+            $table->longText('not_found_nims')->nullable();
+            $table->longText('items')->nullable();
+            $table->text('response_message')->nullable();
+            $table->unsignedSmallInteger('http_status')->nullable();
+            $table->unsignedSmallInteger('attempts')->default(0);
+            $table->unsignedBigInteger('user_id')->nullable()->index();
+            $table->timestamp('sent_at')->nullable();
+            $table->timestamp('finished_at')->nullable();
             $table->timestamps();
         });
 
@@ -533,6 +558,186 @@ class SkYudisiumImportTest extends TestCase
             'prodi' => 'Pendidikan Agama Islam',
             'user_id' => $prodiPaiUser->id,
         ]);
+
+        foreach (SkYudisium::whereNotNull('local_path')->get() as $item) {
+            if (file_exists($item->local_path)) {
+                @unlink($item->local_path);
+            }
+        }
+    }
+
+    public function test_import_excel_over_50_rows_syncs_siakad_in_batches_of_50(): void
+    {
+        Queue::fake([UploudSuratToDrive::class]);
+        config(['services.siakad.url' => 'https://siakad.example.test/api']);
+
+        $sentBatchCounts = [];
+        Http::fake([
+            'https://siakad.example.test/api/transkrsdetail/bulk' => function (\Illuminate\Http\Client\Request $request) use (&$sentBatchCounts) {
+                $items = $request['items'] ?? [];
+                $sentBatchCounts[] = count($items);
+
+                return Http::response([
+                    'success' => true,
+                    'message' => 'OK',
+                    'data' => [
+                        'updated_count' => count($items),
+                        'not_found_count' => 0,
+                        'not_found_nims' => [],
+                    ],
+                ], 200);
+            },
+        ]);
+
+        $rows = [['NIM', 'NAMA', 'PROGRAM_STUDI', 'NILAI_SKRIPSI', 'JENIS_KELAMIN']];
+        for ($i = 1; $i <= 120; $i++) {
+            $rows[] = [
+                '2026.85.29.' . str_pad((string) $i, 4, '0', STR_PAD_LEFT),
+                'MAHASISWA ' . $i,
+                'EKONOMI SYARIAH',
+                '83,75 / A-',
+                'L',
+            ];
+        }
+
+        $file = $this->makeXlsxUpload($rows);
+
+        $response = $this->actingAs($this->user, 'sanctum')->post('/api/sk-yudisium/import', [
+            'file' => $file,
+            'prodi_id' => $this->prodi->id,
+            'tanggal' => '2026-12-07',
+            'no_surat' => '2354',
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'status' => true,
+                'data' => [
+                    'success' => 120,
+                    'failed' => 0,
+                    'siakad_sync' => [
+                        'success' => true,
+                        'batch_size' => 50,
+                        'total_items' => 120,
+                        'total_batches' => 3,
+                        'updated_count' => 120,
+                    ],
+                ],
+            ]);
+
+        $this->assertSame([50, 50, 20], $sentBatchCounts);
+        $this->assertSame(3, SkYudisiumSiakadBatch::where('status', 'success')->count());
+
+        $batchId = (string) $response->json('data.batch_id');
+        $listRes = $this->actingAs($this->user, 'sanctum')->getJson('/api/sk-yudisium/siakad-batches?batch_id=' . urlencode($batchId));
+        $listRes->assertStatus(200)
+            ->assertJson([
+                'status' => true,
+                'summary' => [
+                    'total_batches' => 3,
+                    'total_items' => 120,
+                    'total_updated' => 120,
+                    'success_count' => 3,
+                    'failed_count' => 0,
+                ],
+            ]);
+
+        $firstSk = SkYudisium::where('batch_id', $batchId)->first();
+        $this->actingAs($this->user, 'sanctum')
+            ->getJson("/api/sk-yudisium/{$firstSk->id}/siakad-batches")
+            ->assertStatus(200)
+            ->assertJsonCount(3, 'data');
+
+        foreach (SkYudisium::whereNotNull('local_path')->get() as $item) {
+            if (file_exists($item->local_path)) {
+                @unlink($item->local_path);
+            }
+        }
+    }
+
+    public function test_siakad_batch_retry_endpoint_updates_failed_batch_to_success(): void
+    {
+        Queue::fake([UploudSuratToDrive::class]);
+        config(['services.siakad.url' => 'https://siakad.example.test/api']);
+
+        $batch = SkYudisiumSiakadBatch::create([
+            'batch_id' => 'SKY-RETRY-001',
+            'nomor_surat' => 'SK-999/UII.085/FS/PP.00/12/2026',
+            'prodi_id' => $this->prodi->id,
+            'batch_number' => 1,
+            'total_batches' => 1,
+            'total_items' => 2,
+            'status' => 'failed',
+            'items' => [
+                ['nim' => '20260001', 'nilai_akhir' => 88],
+                ['nim' => '20260002', 'nilai_akhir' => 91],
+            ],
+            'response_message' => 'Timeout sebelumnya',
+            'user_id' => $this->user->id,
+        ]);
+
+        Http::fake([
+            'https://siakad.example.test/api/transkrsdetail/bulk' => Http::response([
+                'success' => true,
+                'message' => 'Proses bulk selesai: 2 berhasil diperbarui, 0 tidak ditemukan.',
+                'data' => [
+                    'updated_count' => 2,
+                    'not_found_count' => 0,
+                    'not_found_nims' => [],
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($this->user, 'sanctum')
+            ->postJson("/api/sk-yudisium/siakad-batches/{$batch->id}/retry")
+            ->assertStatus(200)
+            ->assertJson([
+                'status' => true,
+                'data' => [
+                    'id' => $batch->id,
+                    'status' => 'success',
+                    'updated_count' => 2,
+                    'not_found_count' => 0,
+                ],
+            ]);
+    }
+
+    public function test_import_excel_over_50_rows_dispatches_siakad_queue_job_per_batch(): void
+    {
+        Queue::fake([UploudSuratToDrive::class, SyncSkYudisiumNilaiToSiakadJob::class]);
+
+        $rows = [['NIM', 'NAMA', 'PROGRAM_STUDI', 'NILAI_SKRIPSI', 'JENIS_KELAMIN']];
+        for ($i = 1; $i <= 105; $i++) {
+            $rows[] = [
+                '2026.85.30.' . str_pad((string) $i, 4, '0', STR_PAD_LEFT),
+                'MAHASISWA QUEUE ' . $i,
+                'EKONOMI SYARIAH',
+                '85 / A-',
+                'L',
+            ];
+        }
+
+        $file = $this->makeXlsxUpload($rows);
+
+        $this->actingAs($this->user, 'sanctum')->post('/api/sk-yudisium/import', [
+            'file' => $file,
+            'prodi_id' => $this->prodi->id,
+            'tanggal' => '2026-12-07',
+            'no_surat' => '2355',
+        ])->assertStatus(200)
+            ->assertJson([
+                'status' => true,
+                'data' => [
+                    'success' => 105,
+                    'siakad_sync' => [
+                        'total_items' => 105,
+                        'total_batches' => 3,
+                    ],
+                ],
+            ]);
+
+        Queue::assertPushed(SyncSkYudisiumNilaiToSiakadJob::class, 3);
+        $this->assertSame(3, SkYudisiumSiakadBatch::where('status', 'pending')->count());
 
         foreach (SkYudisium::whereNotNull('local_path')->get() as $item) {
             if (file_exists($item->local_path)) {

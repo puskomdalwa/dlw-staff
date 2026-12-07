@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\SkYudisiumSiakadBatch;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -9,6 +10,7 @@ use Throwable;
 
 class TransKrsDetailService
 {
+    public const DEFAULT_BATCH_SIZE = 50;
     private const MAX_BULK_ITEMS = 2000;
 
     /**
@@ -108,19 +110,60 @@ class TransKrsDetailService
     }
 
     /**
-     * Kirim banyak nilai Skripsi secara batch/queue (`POST /api/transkrsdetail/bulk`).
-     * Otomatis memecah payload jika lebih dari 2000 item per request.
+     * Ekstrak nilai akhir numerik (0-100) dari teks nilai skripsi (mis. "83,75 / A-", "80 / B+", "88.5").
+     */
+    public static function extractNumericNilai($rawNilai): ?float
+    {
+        if ($rawNilai === null || $rawNilai === '') {
+            return null;
+        }
+
+        if (is_int($rawNilai) || is_float($rawNilai)) {
+            $score = round((float) $rawNilai, 2);
+
+            return ($score >= 0 && $score <= 100) ? $score : null;
+        }
+
+        $text = trim((string) $rawNilai);
+        if ($text === '') {
+            return null;
+        }
+
+        // Ambil bagian sebelum "/" bila formatnya "83,75 / A-"
+        $primaryPart = trim(explode('/', $text, 2)[0]);
+        $candidate = str_replace(',', '.', $primaryPart);
+
+        if (! is_numeric($candidate)) {
+            if (! preg_match('/\d+(?:[.,]\d+)?/', $text, $matches)) {
+                return null;
+            }
+            $candidate = str_replace(',', '.', $matches[0]);
+        }
+
+        $score = round((float) $candidate, 2);
+
+        return ($score >= 0 && $score <= 100) ? $score : null;
+    }
+
+    /**
+     * Kirim banyak nilai Skripsi secara bulk/batch langsung ke SIAKAD (`POST /api/transkrsdetail/bulk`).
+     * Otomatis memecah payload per batch berisi maksimal 50 item (default) ketika data lebih dari 50.
      *
      * @param  array<int, array{nim: string, nilai_akhir: float|int|string}>  $items
-     * @return array{success: bool, status: int, message: string, batch_ids: array<int, string>, batches: array<int, mixed>, skipped: array<int, mixed>}
+     * @return array{success: bool, status: int, message: string, batch_size: int, total_items: int, total_batches: int, updated_count: int, not_found_count: int, not_found_nims: array<int, string>, chunks: array<int, mixed>, skipped: array<int, mixed>}
      */
-    public static function storeSkripsiNilaiBulk(array $items, int $chunkSize = self::MAX_BULK_ITEMS): array
+    public static function storeSkripsiNilaiBulk(array $items, int $chunkSize = self::DEFAULT_BATCH_SIZE): array
     {
         $url = self::endpoint('bulk');
         if ($url === null) {
             return self::missingConfigResponse([
-                'batch_ids' => [],
-                'batches' => [],
+                'batch_size' => max(1, min(self::MAX_BULK_ITEMS, $chunkSize)),
+                'total_items' => 0,
+                'total_batches' => 0,
+                'updated_count' => 0,
+                'not_found_count' => 0,
+                'not_found_nims' => [],
+                'chunks' => [],
                 'skipped' => [],
             ]);
         }
@@ -162,20 +205,29 @@ class TransKrsDetailService
                 'success' => false,
                 'status' => 422,
                 'message' => 'Tidak ada item valid untuk dikirim.',
-                'batch_ids' => [],
-                'batches' => [],
+                'batch_size' => max(1, min(self::MAX_BULK_ITEMS, $chunkSize)),
+                'total_items' => 0,
+                'total_batches' => 0,
+                'updated_count' => 0,
+                'not_found_count' => 0,
+                'not_found_nims' => [],
+                'chunks' => [],
                 'skipped' => $skipped,
             ];
         }
 
         $effectiveChunkSize = max(1, min(self::MAX_BULK_ITEMS, $chunkSize));
-        $batches = [];
-        $batchIds = [];
+        $batchChunks = array_chunk($normalized, $effectiveChunkSize);
+        $chunks = [];
+        $updatedCount = 0;
+        $notFoundCount = 0;
+        $notFoundNimsMap = [];
         $allSuccess = true;
-        $lastStatus = 202;
-        $lastMessage = 'Data nilai Skripsi masuk antrean untuk diproses.';
+        $lastStatus = 200;
+        $lastMessage = 'Proses bulk selesai.';
 
-        foreach (array_chunk($normalized, $effectiveChunkSize) as $chunk) {
+        foreach ($batchChunks as $chunkIndex => $chunk) {
+            $batchNumber = $chunkIndex + 1;
             try {
                 $response = self::client(60)->post($url, ['items' => $chunk]);
                 $body = $response->json() ?? [];
@@ -183,19 +235,25 @@ class TransKrsDetailService
 
                 if (! $response->successful() || empty($body['success'])) {
                     $allSuccess = false;
-                    $lastMessage = (string) ($body['message'] ?? 'Gagal mengirim batch ke SIAKAD.');
-                    Log::warning('TransKrsDetailService::storeSkripsiNilaiBulk gagal', [
+                    $lastMessage = (string) ($body['message'] ?? 'Gagal mengirim bulk ke SIAKAD.');
+                    Log::warning("TransKrsDetailService::storeSkripsiNilaiBulk batch {$batchNumber} gagal", [
                         'status' => $lastStatus,
                         'body' => $response->body(),
                     ]);
                 } else {
                     $lastMessage = (string) ($body['message'] ?? $lastMessage);
-                    if (! empty($body['data']['batch_id'])) {
-                        $batchIds[] = (string) $body['data']['batch_id'];
+                    $chunkData = is_array($body['data'] ?? null) ? $body['data'] : [];
+                    $updatedCount += (int) ($chunkData['updated_count'] ?? 0);
+                    $notFoundCount += (int) ($chunkData['not_found_count'] ?? 0);
+                    foreach (($chunkData['not_found_nims'] ?? []) as $nfNim) {
+                        $nfStr = (string) $nfNim;
+                        $notFoundNimsMap[$nfStr] = $nfStr;
                     }
                 }
 
-                $batches[] = [
+                $chunks[] = [
+                    'batch' => $batchNumber,
+                    'count' => count($chunk),
                     'status' => $lastStatus,
                     'success' => $response->successful() && ! empty($body['success']),
                     'message' => $body['message'] ?? null,
@@ -205,9 +263,11 @@ class TransKrsDetailService
                 $allSuccess = false;
                 $lastStatus = 500;
                 $lastMessage = $e->getMessage();
-                Log::error('TransKrsDetailService::storeSkripsiNilaiBulk exception: ' . $e->getMessage());
+                Log::error("TransKrsDetailService::storeSkripsiNilaiBulk batch {$batchNumber} exception: " . $e->getMessage());
 
-                $batches[] = [
+                $chunks[] = [
+                    'batch' => $batchNumber,
+                    'count' => count($chunk),
                     'status' => 500,
                     'success' => false,
                     'message' => $e->getMessage(),
@@ -220,38 +280,72 @@ class TransKrsDetailService
             'success' => $allSuccess,
             'status' => $lastStatus,
             'message' => $lastMessage,
-            'batch_ids' => $batchIds,
-            'batches' => $batches,
+            'batch_size' => $effectiveChunkSize,
+            'total_items' => count($normalized),
+            'total_batches' => count($batchChunks),
+            'updated_count' => $updatedCount,
+            'not_found_count' => $notFoundCount,
+            'not_found_nims' => array_values($notFoundNimsMap),
+            'chunks' => $chunks,
             'skipped' => $skipped,
         ];
     }
 
     /**
-     * Cek progres batch bulk import di SIAKAD (`GET /api/transkrsdetail/bulk/{batchId}`).
-     *
-     * @return array{success: bool, status: int, message: string, data: array<string, mixed>|null}
+     * Sinkronkan satu record batch SK Yudisium ke SIAKAD dan simpan status hasilnya.
      */
-    public static function getBulkStatus(string $batchId): array
+    public static function syncBatchRecord(SkYudisiumSiakadBatch $batch): SkYudisiumSiakadBatch
     {
-        $url = self::endpoint('bulk/' . urlencode(trim($batchId)));
-        if ($url === null) {
-            return self::missingConfigResponse(['data' => null]);
+        $items = is_array($batch->items) ? $batch->items : [];
+        if ($items === []) {
+            $batch->update([
+                'status' => 'failed',
+                'response_message' => 'Tidak ada item nilai untuk dikirim pada batch ini.',
+                'finished_at' => now(),
+            ]);
+
+            return $batch->fresh() ?? $batch;
         }
 
-        try {
-            $response = self::client()->get($url);
+        $batch->update([
+            'status' => 'processing',
+            'attempts' => ($batch->attempts ?? 0) + 1,
+            'sent_at' => $batch->sent_at ?? now(),
+        ]);
 
-            return self::formatItemResponse($response, 'TransKrsDetailService::getBulkStatus');
-        } catch (Throwable $e) {
-            Log::error("TransKrsDetailService::getBulkStatus gagal untuk batch {$batchId}: " . $e->getMessage());
+        $result = self::storeSkripsiNilaiBulk($items, count($items));
 
-            return [
-                'success' => false,
-                'status' => 500,
-                'message' => $e->getMessage(),
-                'data' => null,
-            ];
+        $httpStatus = (int) ($result['status'] ?? 500);
+        $updatedCount = (int) ($result['updated_count'] ?? 0);
+        $notFoundCount = (int) ($result['not_found_count'] ?? 0);
+        $notFoundNims = is_array($result['not_found_nims'] ?? null) ? $result['not_found_nims'] : [];
+        $message = (string) ($result['message'] ?? '');
+
+        if (! empty($result['success'])) {
+            $batch->update([
+                'status' => $notFoundCount > 0 ? 'partial' : 'success',
+                'updated_count' => $updatedCount,
+                'not_found_count' => $notFoundCount,
+                'not_found_nims' => $notFoundNims,
+                'response_message' => $message ?: 'Berhasil disinkronkan ke SIAKAD.',
+                'http_status' => $httpStatus,
+                'finished_at' => now(),
+            ]);
+
+            return $batch->fresh() ?? $batch;
         }
+
+        $batch->update([
+            'status' => 'failed',
+            'updated_count' => $updatedCount,
+            'not_found_count' => $notFoundCount,
+            'not_found_nims' => $notFoundNims,
+            'response_message' => $message ?: 'Gagal mengirim batch ke SIAKAD.',
+            'http_status' => $httpStatus,
+            'finished_at' => now(),
+        ]);
+
+        return $batch->fresh() ?? $batch;
     }
 
     /**
