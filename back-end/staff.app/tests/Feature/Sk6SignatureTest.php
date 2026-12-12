@@ -15,12 +15,20 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class Sk6SignatureTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function afterRefreshingDatabase(): void
+    {
+        if (!Schema::hasColumns('sk6_signatures', ['expires_at', 'last_expired_at'])) {
+            $this->artisan('migrate', ['--path' => 'database/migrations/update-sk6-expired']);
+        }
+    }
 
     protected function setUp(): void
     {
