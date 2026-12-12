@@ -38,7 +38,10 @@ class Sk6SignatureController extends Controller
         $effectiveDate = $this->signatureService->getEffectiveDate();
         $effectiveDateFormatted = $this->signatureService->getEffectiveDateFormatted($effectiveDate);
         $isTimelineActive = $this->signatureService->isTimelineActive($sk6, $effectiveDate);
-        $steps = $isTimelineActive ? $this->signatureService->formatTimeline($sk6, true, false) : [];
+        if ($isTimelineActive) {
+            $this->signatureService->expireOverdueSignatures($sk6->id);
+        }
+        $steps = $isTimelineActive ? $this->signatureService->formatTimeline($sk6, true, false, false) : [];
         $signedCount = collect($steps)->where('status', 'approved')->count();
 
         return response()->json([
@@ -57,7 +60,7 @@ class Sk6SignatureController extends Controller
                     'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $isTimelineActive ? $this->signatureService->isCompleted($sk6) : false,
+                    'is_completed' => $isTimelineActive ? $this->signatureService->isCompleted($sk6, false) : false,
                 ],
                 'steps' => $steps,
             ],
@@ -120,7 +123,7 @@ class Sk6SignatureController extends Controller
             ]);
 
             $freshSk6 = $sk6->fresh();
-            $steps = $this->signatureService->formatTimeline($freshSk6, true, false);
+            $steps = $this->signatureService->formatTimeline($freshSk6, true, false, false);
             $signedCount = collect($steps)->where('status', 'approved')->count();
 
             return response()->json([
@@ -129,7 +132,7 @@ class Sk6SignatureController extends Controller
                     'steps' => $steps,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $this->signatureService->isCompleted($freshSk6),
+                    'is_completed' => $this->signatureService->isCompleted($freshSk6, false),
                 ],
                 'message' => 'Konfirmasi TTD QR berhasil disimpan',
             ]);
@@ -173,7 +176,7 @@ class Sk6SignatureController extends Controller
         try {
             $this->signatureService->revokeStep($sk6, $stepKey);
             $freshSk6 = $sk6->fresh();
-            $steps = $this->signatureService->formatTimeline($freshSk6, true, false);
+            $steps = $this->signatureService->formatTimeline($freshSk6, true, false, false);
             $signedCount = collect($steps)->where('status', 'approved')->count();
 
             return response()->json([
@@ -182,7 +185,7 @@ class Sk6SignatureController extends Controller
                     'steps' => $steps,
                     'signed_count' => $signedCount,
                     'total_steps' => count($steps),
-                    'is_completed' => $this->signatureService->isCompleted($freshSk6),
+                    'is_completed' => $this->signatureService->isCompleted($freshSk6, false),
                 ],
                 'message' => 'Konfirmasi TTD berhasil dibatalkan',
             ]);
@@ -360,6 +363,8 @@ class Sk6SignatureController extends Controller
      */
     public function externalIndex(Request $request)
     {
+        $this->signatureService->expireOverdueSignatures();
+
         $query = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])
             ->orderByDesc('id');
 
@@ -404,7 +409,7 @@ class Sk6SignatureController extends Controller
         $paginated = $query->paginate($limit);
 
         $rows = $paginated->getCollection()->map(function (SuratKeterangan6 $sk6) {
-            return $this->formatExternalItem($sk6);
+            return $this->formatExternalItem($sk6, false, false);
         });
 
         return response()->json([
@@ -540,7 +545,7 @@ class Sk6SignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => $this->formatExternalItem($sk6->fresh(), true),
+            'data' => $this->formatExternalItem($sk6->fresh(), true, false),
             'message' => 'Konfirmasi TTD berhasil dibatalkan',
         ]);
     }
@@ -554,18 +559,30 @@ class Sk6SignatureController extends Controller
             ->where('signature_token', $token)
             ->first();
 
+        if ($sig) {
+            $this->signatureService->expireOverdueSignatures($sig->surat_keterangan_6_id);
+            $sig->refresh();
+        }
+
         if (!$sig || $sig->status !== 'approved') {
+            $isExpired = $sig && $sig->status === 'pending' && $sig->last_expired_at !== null;
             return response()->json([
                 'status' => false,
                 'verified' => false,
-                'message' => 'Tanda tangan QR tidak ditemukan atau belum terkonfirmasi.',
+                'is_expired' => $isExpired,
+                'last_expired_at' => $sig?->last_expired_at?->toIso8601String(),
+                'message' => $isExpired
+                    ? 'Tanda tangan QR telah kadaluarsa. Mahasiswa wajib menghadap kembali.'
+                    : 'Tanda tangan QR tidak ditemukan atau belum terkonfirmasi.',
             ], 404);
         }
 
         $sk6 = $sig->suratKeterangan6;
+        $isCompleted = $sk6 ? $this->signatureService->isCompleted($sk6, false) : false;
         return response()->json([
             'status' => true,
             'verified' => true,
+            'is_expired' => false,
             'data' => [
                 'nama_mhs' => $sk6?->nama_mhs,
                 'nim' => $sk6?->nim,
@@ -575,6 +592,7 @@ class Sk6SignatureController extends Controller
                 'signer_name' => $sig->signer_name,
                 'signer_nidn' => $sig->signer_nidn,
                 'signed_at' => $sig->signed_at?->toIso8601String(),
+                'expires_at' => (!$isCompleted && $sig->expires_at) ? $sig->expires_at->toIso8601String() : null,
                 'signed_by_source' => $sig->signed_by_source,
             ],
             'message' => 'Tanda tangan QR sah dan terverifikasi.',
@@ -595,14 +613,23 @@ class Sk6SignatureController extends Controller
             'suratKeterangan6.skQismulAman',
         ])->where('signature_token', $token)->first();
 
+        if ($sig) {
+            $this->signatureService->expireOverdueSignatures($sig->surat_keterangan_6_id);
+            $sig->refresh();
+        }
+
         $timeline = $sig && $sig->suratKeterangan6
-            ? $this->signatureService->formatTimeline($sig->suratKeterangan6, false, false)
+            ? $this->signatureService->formatTimeline($sig->suratKeterangan6, false, false, false)
             : [];
+        $isCompleted = $sig && $sig->suratKeterangan6
+            ? $this->signatureService->isCompleted($sig->suratKeterangan6, false)
+            : false;
 
         return response()->view('verify.sk6', [
             'signature' => $sig,
             'sk6' => $sig?->suratKeterangan6,
             'timeline' => $timeline,
+            'isCompleted' => $isCompleted,
         ]);
     }
 
@@ -657,18 +684,19 @@ class Sk6SignatureController extends Controller
                     'signer_nidn' => $step->signer_nidn,
                     'status' => $step->status,
                     'signed_at' => $step->signed_at?->toIso8601String(),
+                    'expires_at' => $step->expires_at?->toIso8601String(),
                     'signed_by_source' => $step->signed_by_source,
                     'verify_url' => url('/verify/sk6/' . $step->signature_token),
                 ],
-                'sk6' => $this->formatExternalItem($sk6->fresh(), true),
+                'sk6' => $this->formatExternalItem($sk6->fresh(), true, false),
             ],
             'message' => "TTD QR untuk step '{$step->step_key}' berhasil dikonfirmasi",
         ]);
     }
 
-    private function formatExternalItem(SuratKeterangan6 $sk6, bool $withQr = false): array
+    private function formatExternalItem(SuratKeterangan6 $sk6, bool $withQr = false, bool $checkExpiry = true): array
     {
-        $steps = $this->signatureService->formatTimeline($sk6, $withQr);
+        $steps = $this->signatureService->formatTimeline($sk6, $withQr, true, $checkExpiry);
         $signedCount = collect($steps)->where('status', 'approved')->count();
 
         return [

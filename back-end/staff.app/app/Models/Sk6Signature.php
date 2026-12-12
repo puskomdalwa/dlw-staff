@@ -12,6 +12,8 @@ class Sk6Signature extends Model
 
     protected $casts = [
         'signed_at' => 'datetime',
+        'expires_at' => 'datetime',
+        'last_expired_at' => 'datetime',
         'step_order' => 'integer',
     ];
 
