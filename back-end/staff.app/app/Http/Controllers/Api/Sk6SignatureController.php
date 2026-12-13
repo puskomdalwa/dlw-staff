@@ -707,6 +707,7 @@ class Sk6SignatureController extends Controller
             'prodi_nama' => $sk6->prodi?->nama,
             'jenis_kelamin' => $sk6->skLulusMk?->jenis_kelamin,
             'tanggal' => $sk6->tanggal,
+            'created_at' => $sk6->created_at?->toIso8601String(),
             'nomor_surat' => [
                 'sklmk' => $sk6->skLulusMk?->nomor_surat,
                 'skak' => $sk6->skAdminKeuangan?->nomor_surat,

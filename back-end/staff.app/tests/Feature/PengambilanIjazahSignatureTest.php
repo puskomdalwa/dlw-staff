@@ -897,4 +897,110 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.total', 2);
     }
+
+    public function test_external_api_filters_pengambilan_ijazah_by_created_at_single_date_and_date_range(): void
+    {
+        $user = $this->createAdminUser();
+        $apiKey = IntegrationApiKey::getOrCreateForService(
+            'pengambilan_ijazah_external',
+            'Form Pengambilan Ijazah External Integration',
+            'pij_',
+            $user->id
+        )->api_key;
+
+        $formA = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa A',
+            'nim' => '20227711',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen A',
+            'judul_skripsi' => 'Judul A',
+            'tanggal_sidang' => '2026-12-05', // differs from created_at to prove created_at is used
+            'status' => 'pending',
+        ]);
+        $formB = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa B',
+            'nim' => '20227712',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen B',
+            'judul_skripsi' => 'Judul B',
+            'tanggal_sidang' => '2026-12-01',
+            'status' => 'pending',
+        ]);
+        $formC = FormPengambilanIjazah::create([
+            'nama_mhs' => 'Mahasiswa C',
+            'nim' => '20227713',
+            'prodi' => 'PBA',
+            'dosen_pembimbing' => 'Dosen C',
+            'judul_skripsi' => 'Judul C',
+            'tanggal_sidang' => '2026-12-01',
+            'status' => 'pending',
+        ]);
+
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formA->id)
+            ->update(['created_at' => '2026-12-01 09:00:00', 'updated_at' => '2026-12-01 09:00:00']);
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formB->id)
+            ->update(['created_at' => '2026-12-05 16:45:00', 'updated_at' => '2026-12-05 16:45:00']);
+        \Illuminate\Support\Facades\DB::table('form_pengambilan_ijazah')
+            ->where('id', $formC->id)
+            ->update(['created_at' => '2026-12-10 22:10:00', 'updated_at' => '2026-12-10 22:10:00']);
+
+        // Single date via `tanggal`
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?tanggal=2026-12-05')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formB->id);
+
+        // Single date via `date` alias
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?date=2026-12-01')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formA->id);
+
+        // Date range via `tanggal_awal` & `tanggal_akhir`
+        $rangeRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?tanggal_awal=2026-12-01&tanggal_akhir=2026-12-05')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+        $this->assertSame([$formB->id, $formA->id], array_column($rangeRes->json('data.items'), 'id'));
+
+        // Date range via `start_date` & `end_date` aliases
+        $aliasRangeRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?start_date=2026-12-05&end_date=2026-12-10')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+        $this->assertSame([$formC->id, $formB->id], array_column($aliasRangeRes->json('data.items'), 'id'));
+
+        // Open-ended range: `date_from` only and `date_to` only
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?date_from=2026-12-10')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formC->id);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?date_to=2026-12-01')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formA->id);
+
+        // Validation errors return 422
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?tanggal=invalid-date')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?tanggal_awal=2026-12-10&tanggal_akhir=2026-12-01')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah?tanggal=2026-12-05&end_date=2026-12-10')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+    }
 }

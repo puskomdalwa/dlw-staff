@@ -75,10 +75,111 @@ class SignatureStepFilter
     }
 
     /**
-     * Apply step status, sequential readiness, and prerequisite step filters to an external list query.
+     * Resolve the first filled parameter among aliases as [paramName, rawValue].
+     *
+     * @return array{0: string, 1: mixed}|null
      */
-    public static function applyExternalListFilters(Builder $query, Request $request, array $stepOrder): void
+    private static function resolveFirstFilledParam(Request $request, array $paramNames): ?array
     {
+        foreach ($paramNames as $param) {
+            if ($request->filled($param)) {
+                return [$param, $request->input($param)];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Strictly validate and normalize a date query parameter into YYYY-MM-DD.
+     */
+    public static function parseStrictDateParam(mixed $value, string $paramName): string
+    {
+        if (is_array($value) || is_object($value)) {
+            throw new \InvalidArgumentException(
+                "Parameter '{$paramName}' tidak valid. Gunakan format tanggal YYYY-MM-DD."
+            );
+        }
+
+        $raw = trim((string) $value);
+        $parsed = date_parse($raw);
+
+        $hasValidParts = $raw !== ''
+            && ($parsed['error_count'] ?? 1) === 0
+            && ($parsed['warning_count'] ?? 1) === 0
+            && is_int($parsed['year'] ?? null)
+            && is_int($parsed['month'] ?? null)
+            && is_int($parsed['day'] ?? null)
+            && checkdate($parsed['month'], $parsed['day'], $parsed['year']);
+
+        if (!$hasValidParts) {
+            throw new \InvalidArgumentException(
+                "Parameter '{$paramName}' ('{$raw}') tidak valid. Gunakan format tanggal YYYY-MM-DD."
+            );
+        }
+
+        return sprintf('%04d-%02d-%02d', $parsed['year'], $parsed['month'], $parsed['day']);
+    }
+
+    /**
+     * Apply single-date ('tanggal' / 'date') or date-range
+     * ('tanggal_awal'|'start_date'|'date_from' .. 'tanggal_akhir'|'end_date'|'date_to')
+     * filter against $column (defaults to 'created_at').
+     */
+    public static function applyDateFilter(Builder $query, Request $request, string $column = 'created_at'): void
+    {
+        $exactInput = self::resolveFirstFilledParam($request, ['tanggal', 'date']);
+        $startInput = self::resolveFirstFilledParam($request, ['tanggal_awal', 'start_date', 'date_from']);
+        $endInput = self::resolveFirstFilledParam($request, ['tanggal_akhir', 'end_date', 'date_to']);
+
+        if ($exactInput !== null && ($startInput !== null || $endInput !== null)) {
+            throw new \InvalidArgumentException(
+                "Gunakan salah satu: filter tanggal tunggal ('tanggal'/'date') atau rentang tanggal ('tanggal_awal'/'tanggal_akhir')."
+            );
+        }
+
+        $qualifiedColumn = $query->qualifyColumn($column);
+
+        if ($exactInput !== null) {
+            [$paramName, $rawValue] = $exactInput;
+            $exactDate = self::parseStrictDateParam($rawValue, $paramName);
+            $query->whereDate($qualifiedColumn, $exactDate);
+            return;
+        }
+
+        $startDate = $startInput !== null
+            ? self::parseStrictDateParam($startInput[1], $startInput[0])
+            : null;
+        $endDate = $endInput !== null
+            ? self::parseStrictDateParam($endInput[1], $endInput[0])
+            : null;
+
+        if ($startDate !== null && $endDate !== null && $startDate > $endDate) {
+            throw new \InvalidArgumentException(
+                "Parameter tanggal akhir ('{$endDate}') tidak boleh lebih awal dari tanggal awal ('{$startDate}')."
+            );
+        }
+
+        if ($startDate !== null) {
+            $query->whereDate($qualifiedColumn, '>=', $startDate);
+        }
+
+        if ($endDate !== null) {
+            $query->whereDate($qualifiedColumn, '<=', $endDate);
+        }
+    }
+
+    /**
+     * Apply step status, sequential readiness, prerequisite step, and created_at date filters to an external list query.
+     */
+    public static function applyExternalListFilters(
+        Builder $query,
+        Request $request,
+        array $stepOrder,
+        string $dateColumn = 'created_at'
+    ): void {
+        self::applyDateFilter($query, $request, $dateColumn);
+
         if ($request->filled('step_key')) {
             $stepKey = trim((string) $request->input('step_key'));
             if (!array_key_exists($stepKey, $stepOrder)) {

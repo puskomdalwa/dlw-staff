@@ -688,6 +688,7 @@ class PengambilanIjazahSignatureController extends Controller
             'jenis_kelamin' => $form->jenis_kelamin,
             'dosen_pembimbing' => $form->dosen_pembimbing,
             'tanggal_sidang' => $form->tanggal_sidang,
+            'created_at' => $form->created_at?->toIso8601String(),
             'drive_link' => $form->drive_link,
             'signed_drive_link' => $form->signed_drive_link,
             'signed_count' => $signedCount,

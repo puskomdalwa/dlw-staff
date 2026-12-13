@@ -975,4 +975,102 @@ class Sk6SignatureTest extends TestCase
 
         $this->travelBack();
     }
+
+    public function test_external_api_filters_sk6_by_created_at_single_date_and_date_range(): void
+    {
+        [$user, $prodi, $sk6A] = $this->seedSk6Scenario();
+        $apiKey = IntegrationApiKey::getOrCreateDefault($user->id)->api_key;
+
+        $sk6B = SuratKeterangan6::create([
+            'prodi_id' => $prodi->id,
+            'surat_keterangan_lulus_mata_kuliah_id' => $sk6A->surat_keterangan_lulus_mata_kuliah_id,
+            'surat_keterangan_administrasi_keuangan_id' => $sk6A->surat_keterangan_administrasi_keuangan_id,
+            'surat_keterangan_tasma_kkn_ppl_id' => $sk6A->surat_keterangan_tasma_kkn_ppl_id,
+            'surat_keterangan_ujian_komprehensif_diniyah_id' => $sk6A->surat_keterangan_ujian_komprehensif_diniyah_id,
+            'surat_keterangan_qismul_aman_id' => $sk6A->surat_keterangan_qismul_aman_id,
+            'nama_mhs' => 'Mahasiswa Dua',
+            'nim' => '202285290002',
+            'tanggal' => '2026-12-01', // intentionally differs from created_at to prove created_at is used
+        ]);
+
+        $sk6C = SuratKeterangan6::create([
+            'prodi_id' => $prodi->id,
+            'surat_keterangan_lulus_mata_kuliah_id' => $sk6A->surat_keterangan_lulus_mata_kuliah_id,
+            'surat_keterangan_administrasi_keuangan_id' => $sk6A->surat_keterangan_administrasi_keuangan_id,
+            'surat_keterangan_tasma_kkn_ppl_id' => $sk6A->surat_keterangan_tasma_kkn_ppl_id,
+            'surat_keterangan_ujian_komprehensif_diniyah_id' => $sk6A->surat_keterangan_ujian_komprehensif_diniyah_id,
+            'surat_keterangan_qismul_aman_id' => $sk6A->surat_keterangan_qismul_aman_id,
+            'nama_mhs' => 'Mahasiswa Tiga',
+            'nim' => '202285290003',
+            'tanggal' => '2026-12-01',
+        ]);
+
+        // Update created_at distinctly for each row
+        \Illuminate\Support\Facades\DB::table('surat_keterangan_6')
+            ->where('id', $sk6A->id)
+            ->update(['tanggal' => '2026-12-05', 'created_at' => '2026-12-01 08:15:00', 'updated_at' => '2026-12-01 08:15:00']);
+        \Illuminate\Support\Facades\DB::table('surat_keterangan_6')
+            ->where('id', $sk6B->id)
+            ->update(['created_at' => '2026-12-05 14:30:00', 'updated_at' => '2026-12-05 14:30:00']);
+        \Illuminate\Support\Facades\DB::table('surat_keterangan_6')
+            ->where('id', $sk6C->id)
+            ->update(['created_at' => '2026-12-10 23:59:59', 'updated_at' => '2026-12-10 23:59:59']);
+
+        // Single date via `tanggal`
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal=2026-12-05')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6B->id);
+
+        // Single date via `date` alias
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?date=2026-12-01')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6A->id);
+
+        // Date range via `tanggal_awal` & `tanggal_akhir`
+        $rangeRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal_awal=2026-12-01&tanggal_akhir=2026-12-05')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+        $this->assertSame([$sk6B->id, $sk6A->id], array_column($rangeRes->json('data.items'), 'id'));
+
+        // Date range via `start_date` & `end_date` aliases
+        $aliasRangeRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?start_date=2026-12-05&end_date=2026-12-10')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+        $this->assertSame([$sk6C->id, $sk6B->id], array_column($aliasRangeRes->json('data.items'), 'id'));
+
+        // Open-ended range: `date_from` only and `date_to` only
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?date_from=2026-12-10')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6C->id);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?date_to=2026-12-01')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6A->id);
+
+        // Validation errors return 422
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal=2026-02-30')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal_awal=2026-12-10&tanggal_akhir=2026-12-01')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal=2026-12-05&tanggal_awal=2026-12-01')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+    }
 }
