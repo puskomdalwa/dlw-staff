@@ -1,8 +1,8 @@
 <script lang="ts">
 import Swal from "sweetalert2";
-import { onMounted, ref, watch, defineComponent } from "vue";
+import { onMounted, onUnmounted, ref, watch, defineComponent } from "vue";
 import type { ServerOptions } from "vue3-easy-data-table";
-import { apiDelete, apiGet, apiPdf } from "../../services/api/request";
+import { apiDelete, apiGet, apiPdf, apiPost } from "../../services/api/request";
 import SimpleCardComponent from "../../shared/components/@spk/simple-card.vue";
 import router from "../../router";
 import { toast } from "vue3-toastify";
@@ -23,6 +23,7 @@ export default defineComponent({
       { text: "Program Studi / Fakultas", value: "prodi_display", sortable: false },
       { text: "Jumlah Mahasiswa", value: "total_mahasiswa", sortable: true },
       { text: "URL Drive", value: "drive_link", sortable: false },
+      { text: "Status SIAKAD", value: "siakad_sync", sortable: false },
       { text: "Action", value: "action", sortable: false },
     ];
 
@@ -192,6 +193,111 @@ export default defineComponent({
       getData();
     });
 
+    // State untuk Modal Log Pengiriman SIAKAD
+    const showSiakadModal = ref(false);
+    const loadingSiakad = ref(false);
+    const siakadBatches = ref<any[]>([]);
+    const siakadSummary = ref<any>({
+      total_batches: 0,
+      total_items: 0,
+      total_updated: 0,
+      pending_count: 0,
+      processing_count: 0,
+      success_count: 0,
+      partial_count: 0,
+      failed_count: 0,
+    });
+    const siakadFilterStatus = ref("");
+    const siakadFilterBatchId = ref("");
+    const siakadSearch = ref("");
+    const retryingBatchId = ref<number | null>(null);
+    let siakadPollTimer: any = null;
+
+    async function fetchSiakadBatches() {
+      try {
+        loadingSiakad.value = true;
+        const res = await apiGet("/sk-yudisium/siakad-batches", {
+          limit: 50,
+          status: siakadFilterStatus.value || undefined,
+          batch_id: siakadFilterBatchId.value || undefined,
+          search: siakadSearch.value || undefined,
+        });
+
+        if (res.success && res.data?.status) {
+          siakadBatches.value = res.data.data?.data || [];
+          if (res.data.summary) {
+            siakadSummary.value = res.data.summary;
+          }
+        }
+      } catch (error) {
+        toast.error("Gagal memuat log pengiriman SIAKAD");
+      } finally {
+        loadingSiakad.value = false;
+      }
+    }
+
+    function openSiakadModal(batchId = "") {
+      siakadFilterBatchId.value = batchId || "";
+      siakadFilterStatus.value = "";
+      siakadSearch.value = "";
+      showSiakadModal.value = true;
+      fetchSiakadBatches();
+    }
+
+    async function retrySiakadBatch(batch: any) {
+      try {
+        retryingBatchId.value = batch.id;
+        const res = await apiPost(`/sk-yudisium/siakad-batches/${batch.id}/retry`, {});
+        if (res.success && res.data?.status) {
+          toast.success(`Batch #${batch.batch_number} dikirim ulang ke SIAKAD`);
+          await fetchSiakadBatches();
+          await getData();
+        } else {
+          toast.error("Gagal mengirim ulang batch");
+        }
+      } catch (error) {
+        toast.error("Terjadi kesalahan saat mengirim ulang batch");
+      } finally {
+        retryingBatchId.value = null;
+      }
+    }
+
+    function formatDateTime(val: string | null) {
+      if (!val) return "-";
+      return String(val).replace("T", " ").slice(0, 19);
+    }
+
+    watch([siakadFilterStatus, siakadSearch], () => {
+      if (showSiakadModal.value) {
+        fetchSiakadBatches();
+      }
+    });
+
+    watch(showSiakadModal, (open) => {
+      if (siakadPollTimer) {
+        clearInterval(siakadPollTimer);
+        siakadPollTimer = null;
+      }
+      if (open) {
+        siakadPollTimer = setInterval(() => {
+          const hasActive = siakadBatches.value.some(
+            (b: any) => b.status === "pending" || b.status === "processing"
+          );
+          if (hasActive && !loadingSiakad.value) {
+            fetchSiakadBatches();
+            getData();
+          }
+        }, 4000);
+      }
+    });
+
+    onUnmounted(() => {
+      if (siakadPollTimer) {
+        clearInterval(siakadPollTimer);
+        siakadPollTimer = null;
+      }
+    });
+
     function goAdd() {
       router.push("/sk-yudisium/add");
     }
@@ -214,6 +320,18 @@ export default defineComponent({
       loadingDetail,
       selectedSk,
       mahasiswaList,
+      showSiakadModal,
+      loadingSiakad,
+      siakadBatches,
+      siakadSummary,
+      siakadFilterStatus,
+      siakadFilterBatchId,
+      siakadSearch,
+      retryingBatchId,
+      fetchSiakadBatches,
+      openSiakadModal,
+      retrySiakadBatch,
+      formatDateTime,
     };
   },
 });
@@ -250,6 +368,12 @@ export default defineComponent({
               @click="goAdd"
             >
               <i class="ri-file-excel-2-line align-middle me-1"></i> Import SK Yudisium (Excel)
+            </button>
+            <button
+              class="btn btn-info-light btn-wave shadow-sm"
+              @click="openSiakadModal('')"
+            >
+              <i class="ri-database-2-line align-middle me-1"></i> Log Kirim SIAKAD
             </button>
           </div>
           <div class="col-12 col-md-auto ms-auto d-flex gap-2 flex-wrap align-items-center">
@@ -329,6 +453,49 @@ export default defineComponent({
             <span class="badge bg-warning-transparent">
               <i class="ri-time-line me-1"></i> proses upload
             </span>
+          </template>
+        </template>
+
+        <template #item-siakad_sync="item">
+          <template v-if="item.siakad_sync">
+            <button
+              type="button"
+              class="btn btn-sm p-0 border-0 bg-transparent"
+              title="Lihat detail pengiriman batch ke SIAKAD"
+              @click="openSiakadModal(item.batch_id)"
+            >
+              <span
+                v-if="item.siakad_sync.status === 'success'"
+                class="badge bg-success-transparent"
+              >
+                <i class="ri-check-double-line me-1"></i>
+                Success ({{ item.siakad_sync.updated_count }}/{{ item.siakad_sync.total_items }})
+              </span>
+              <span
+                v-else-if="item.siakad_sync.status === 'partial'"
+                class="badge bg-warning-transparent text-dark"
+              >
+                <i class="ri-alert-line me-1"></i>
+                Sebagian ({{ item.siakad_sync.updated_count }}/{{ item.siakad_sync.total_items }})
+              </span>
+              <span
+                v-else-if="item.siakad_sync.status === 'processing'"
+                class="badge bg-info-transparent"
+              >
+                <i class="ri-loader-4-line me-1"></i>
+                Proses ({{ item.siakad_sync.total_batches }} batch)
+              </span>
+              <span
+                v-else
+                class="badge bg-danger-transparent"
+              >
+                <i class="ri-close-circle-line me-1"></i>
+                Gagal ({{ item.siakad_sync.failed_batches }} batch)
+              </span>
+            </button>
+          </template>
+          <template v-else>
+            <span class="text-muted fs-12">-</span>
           </template>
         </template>
 
@@ -455,12 +622,217 @@ export default defineComponent({
               Tutup
             </button>
             <button
+              v-if="selectedSk && selectedSk.batch_id"
+              type="button"
+              class="btn btn-info-light btn-sm"
+              @click="showDetailModal = false; openSiakadModal(selectedSk.batch_id)"
+            >
+              <i class="ri-database-2-line me-1"></i> Status Kirim SIAKAD
+            </button>
+            <button
               v-if="selectedSk"
               type="button"
               class="btn btn-primary btn-sm"
               @click="download(selectedSk)"
             >
               <i class="ri-download-2-line me-1"></i> Unduh PDF SK Yudisium
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL LOG PENGIRIMAN DATA KE SIAKAD -->
+    <div
+      v-if="showSiakadModal"
+      class="modal fade show d-block"
+      tabindex="-1"
+      style="background-color: rgba(0, 0, 0, 0.5); z-index: 1060;"
+    >
+      <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content shadow-lg border-0">
+          <div class="modal-header bg-light">
+            <h5 class="modal-title fw-semibold fs-16">
+              <i class="ri-database-2-line text-primary me-2 align-middle"></i>
+              Daftar Proses Pengiriman Nilai Skripsi ke SIAKAD
+            </h5>
+            <button
+              type="button"
+              class="btn-close"
+              @click="showSiakadModal = false"
+            ></button>
+          </div>
+          <div class="modal-body p-4">
+            <!-- Ringkasan -->
+            <div class="row g-2 mb-3">
+              <div class="col-6 col-md-2">
+                <div class="border rounded p-2 text-center bg-light">
+                  <div class="fs-11 text-muted">Total Batch</div>
+                  <div class="fw-bold fs-16">{{ siakadSummary.total_batches }}</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="border rounded p-2 text-center bg-success-subtle">
+                  <div class="fs-11 text-success">Success</div>
+                  <div class="fw-bold fs-16 text-success">{{ siakadSummary.success_count }}</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="border rounded p-2 text-center bg-warning-subtle">
+                  <div class="fs-11 text-warning-emphasis">Sebagian</div>
+                  <div class="fw-bold fs-16 text-warning-emphasis">{{ siakadSummary.partial_count }}</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="border rounded p-2 text-center bg-info-subtle">
+                  <div class="fs-11 text-info-emphasis">Antrean / Proses</div>
+                  <div class="fw-bold fs-16 text-info-emphasis">{{ (siakadSummary.pending_count || 0) + (siakadSummary.processing_count || 0) }}</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="border rounded p-2 text-center bg-danger-subtle">
+                  <div class="fs-11 text-danger">Gagal</div>
+                  <div class="fw-bold fs-16 text-danger">{{ siakadSummary.failed_count }}</div>
+                </div>
+              </div>
+              <div class="col-6 col-md-2">
+                <div class="border rounded p-2 text-center bg-primary-subtle">
+                  <div class="fs-11 text-primary">Tersimpan</div>
+                  <div class="fw-bold fs-16 text-primary">{{ siakadSummary.total_updated }} / {{ siakadSummary.total_items }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Filter & Pencarian -->
+            <div class="row g-2 mb-3 align-items-center">
+              <div class="col-md-3">
+                <select v-model="siakadFilterStatus" class="form-select form-select-sm">
+                  <option value="">Semua Status</option>
+                  <option value="success">Success</option>
+                  <option value="partial">Sebagian (Partial)</option>
+                  <option value="pending">Antrean (Pending)</option>
+                  <option value="processing">Diproses (Processing)</option>
+                  <option value="failed">Gagal (Failed)</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <input
+                  type="text"
+                  v-model="siakadSearch"
+                  class="form-control form-control-sm"
+                  placeholder="Cari Batch ID / No Surat / NIM tidak ditemukan..."
+                />
+              </div>
+              <div class="col-md-auto ms-auto d-flex gap-2">
+                <button
+                  v-if="siakadFilterBatchId"
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm"
+                  @click="siakadFilterBatchId = ''; fetchSiakadBatches()"
+                >
+                  Tampilkan Semua SK
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  :disabled="loadingSiakad"
+                  @click="fetchSiakadBatches()"
+                >
+                  <i class="ri-refresh-line me-1"></i> Refresh
+                </button>
+              </div>
+            </div>
+
+            <div v-if="loadingSiakad" class="text-center py-4">
+              <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+              </div>
+              <p class="text-muted mt-2 mb-0 fs-13">Memuat daftar proses pengiriman SIAKAD...</p>
+            </div>
+
+            <div v-else class="table-responsive">
+              <table class="table table-bordered table-hover align-middle mb-0 fs-13">
+                <thead class="table-light">
+                  <tr>
+                    <th class="text-center" style="width: 45px;">No</th>
+                    <th>No Surat / Batch ID</th>
+                    <th class="text-center">Batch</th>
+                    <th class="text-center">Tersimpan</th>
+                    <th class="text-center">Status</th>
+                    <th>Keterangan</th>
+                    <th>Waktu</th>
+                    <th class="text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(b, idx) in siakadBatches" :key="b.id">
+                    <td class="text-center text-muted">{{ idx + 1 }}</td>
+                    <td>
+                      <div class="fw-semibold text-primary">{{ b.nomor_surat || '-' }}</div>
+                      <div class="fs-11 text-muted">{{ b.batch_id }} {{ b.nama_prodi ? `• ${b.nama_prodi}` : '' }}</div>
+                    </td>
+                    <td class="text-center">
+                      <span class="badge bg-light text-dark border">
+                        #{{ b.batch_number }} / {{ b.total_batches }}
+                      </span>
+                      <div class="fs-11 text-muted">{{ b.total_items }} data</div>
+                    </td>
+                    <td class="text-center">
+                      <span class="fw-semibold text-success">{{ b.updated_count }}</span> / {{ b.total_items }}
+                      <div v-if="b.not_found_count > 0" class="fs-11 text-danger mt-1">
+                        Tidak ditemukan: {{ b.not_found_count }}
+                        <span v-if="b.not_found_nims && b.not_found_nims.length">
+                          ({{ b.not_found_nims.slice(0, 5).join(', ') }}{{ b.not_found_nims.length > 5 ? ', ...' : '' }})
+                        </span>
+                      </div>
+                    </td>
+                    <td class="text-center">
+                      <span v-if="b.status === 'success'" class="badge bg-success-transparent">Success</span>
+                      <span v-else-if="b.status === 'partial'" class="badge bg-warning-transparent text-dark">Sebagian</span>
+                      <span v-else-if="b.status === 'processing'" class="badge bg-info-transparent">Diproses</span>
+                      <span v-else-if="b.status === 'pending'" class="badge bg-secondary-transparent">Antrean</span>
+                      <span v-else class="badge bg-danger-transparent">Gagal</span>
+                    </td>
+                    <td>
+                      <div>{{ b.response_message || '-' }}</div>
+                      <div v-if="b.http_status" class="fs-11 text-muted">
+                        HTTP {{ b.http_status }} • Percobaan ke-{{ b.attempts }}
+                      </div>
+                    </td>
+                    <td class="fs-11 text-nowrap">
+                      <div>Kirim: {{ formatDateTime(b.sent_at) }}</div>
+                      <div>Selesai: {{ formatDateTime(b.finished_at) }}</div>
+                    </td>
+                    <td class="text-center">
+                      <button
+                        v-if="b.status === 'failed' || b.status === 'partial'"
+                        type="button"
+                        class="btn btn-sm btn-warning-light"
+                        :disabled="retryingBatchId === b.id"
+                        @click="retrySiakadBatch(b)"
+                      >
+                        <i class="ri-restart-line me-1"></i>
+                        {{ retryingBatchId === b.id ? 'Mengirim...' : 'Kirim Ulang' }}
+                      </button>
+                      <span v-else class="text-muted fs-11">-</span>
+                    </td>
+                  </tr>
+                  <tr v-if="siakadBatches.length === 0">
+                    <td colspan="8" class="text-center py-4 text-muted">
+                      Belum ada riwayat pengiriman data ke SIAKAD.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="modal-footer bg-light">
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              @click="showSiakadModal = false"
+            >
+              Tutup
             </button>
           </div>
         </div>

@@ -29,6 +29,12 @@ export default defineComponent({
             const dataResult = response.data?.data;
             const successCount = dataResult?.success || 0;
             const failedCount = dataResult?.failed || 0;
+            const siakadSync = dataResult?.siakad_sync;
+            const siakadInfo = siakadSync
+              ? `<p class="mb-0 mt-2 small text-info-emphasis">
+                  Pengiriman nilai ke SIAKAD: <strong>${siakadSync.total_batches || 0}</strong> batch (${siakadSync.total_items || 0} data) berstatus <strong>${siakadSync.mode === "sync" ? (siakadSync.success ? "Success" : "Perlu Cek") : "Antrean Queue"}</strong>. Pantau detailnya di tombol <strong>Log Kirim SIAKAD</strong>.
+                 </p>`
+              : "";
 
             await Swal.fire({
               icon: "success",
@@ -37,6 +43,7 @@ export default defineComponent({
                 <div class="text-start">
                   <p class="mb-2"><strong>${successCount}</strong> data SK Yudisium berhasil dibuat beserta dokumen PDF-nya.</p>
                   ${failedCount > 0 ? `<p class="text-danger mb-0"><strong>${failedCount}</strong> baris gagal atau dilewati.</p>` : ""}
+                  ${siakadInfo}
                 </div>
               `,
               confirmButtonText: "Lihat Data",

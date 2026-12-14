@@ -298,6 +298,7 @@ function submitForm() {
                   :class="{ 'is-invalid': errors?.prodi_id }"
                   v-model="form.prodi_id"
                 >
+                  <option :value="0" disabled>-- Pilih Program Studi --</option>
                   <option
                     v-for="prodi in listProdi"
                     :key="prodi.id"

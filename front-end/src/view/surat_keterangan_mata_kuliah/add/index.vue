@@ -33,7 +33,11 @@ export default defineComponent({
             errors.value = (response.error as any).response.data.errors;
             
           } else {
-            toast.error("Surat gagal Ditambahkan", {
+            const errMsg =
+              (response.error as any)?.response?.data?.message ||
+              (response as any)?.data?.message ||
+              "Surat gagal Ditambahkan";
+            toast.error(errMsg, {
               theme: "auto",
               icon: true,
               hideProgressBar: true,

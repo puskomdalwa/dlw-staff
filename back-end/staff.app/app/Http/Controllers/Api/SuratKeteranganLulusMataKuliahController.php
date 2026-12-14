@@ -13,6 +13,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
@@ -93,7 +94,7 @@ class SuratKeteranganLulusMataKuliahController extends Controller
         Log::info($request->all());
         try {
             $validator = Validator::make($request->all(), [
-                'prodi_id' => 'required',
+                'prodi_id' => 'required|integer|exists:prodi,id',
                 'no_surat' => 'required|string|max:255|unique:nomor,nomor',
                 'nama_mhs' => 'required|string|max:255',
                 'tempat_lahir' => 'required|string|max:100',
@@ -107,6 +108,7 @@ class SuratKeteranganLulusMataKuliahController extends Controller
                 'ketua' => 'nullable|string|max:255',
                 'nidn' => 'nullable|string|max:255',
             ], [
+                'prodi_id.exists' => 'Program studi harus dipilih.',
                 'no_surat.unique' => 'Nomor surat sudah terpakai',
             ]);
 
@@ -125,6 +127,16 @@ class SuratKeteranganLulusMataKuliahController extends Controller
 
             $tanggal = $validate['tanggal'] ?? date('Y-m-d');
             $noSurat = \App\Services\SuratService::formatNomorSurat('SKLM', $no_surat, $tanggal, $validate['prodi_id']);
+
+            if (SuratKeteranganLulusMataKuliah::where('nomor_surat', $noSurat)->exists()) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Validasi gagal',
+                    'errors' => ['no_surat' => ['Nomor surat sudah terpakai']]
+                ], 422);
+            }
+
+            DB::beginTransaction();
 
             $sklmk                  = new SuratKeteranganLulusMataKuliah();
             $sklmk->nomor_surat     = $noSurat;
@@ -197,9 +209,17 @@ class SuratKeteranganLulusMataKuliahController extends Controller
                 $pdf->save($path);
 
                 $data->update(['local_path' => $path]);
+            }
 
-                $nameTable = 'Surat Keterangan Lulus Mata Kuliah';
-                UploudSuratToDrive::dispatch($data->id, $nameTable, $data->nama_prodi, SuratKeteranganLulusMataKuliah::class);
+            DB::commit();
+
+            if ($data) {
+                try {
+                    $nameTable = 'Surat Keterangan Lulus Mata Kuliah';
+                    UploudSuratToDrive::dispatch($data->id, $nameTable, $data->nama_prodi, SuratKeteranganLulusMataKuliah::class);
+                } catch (\Throwable $driveEx) {
+                    Log::warning('Dispatch UploudSuratToDrive SKLMK gagal: ' . $driveEx->getMessage());
+                }
             }
 
             return response()->json([
@@ -207,11 +227,14 @@ class SuratKeteranganLulusMataKuliahController extends Controller
                 'message' => 'Data berhasil ditambahkan'
             ]);
         } catch (\Throwable $th) {
-            Log::info($th);
+            DB::rollBack();
+            Log::error('SuratKeteranganLulusMataKuliah store error: ' . $th->getMessage(), [
+                'exception' => $th,
+            ]);
             return response()->json([
                 'status' => false,
-                'message' => 'Data gagal ditambahkan'
-            ]);
+                'message' => 'Data gagal ditambahkan: ' . $th->getMessage()
+            ], 500);
         }
     }
 
