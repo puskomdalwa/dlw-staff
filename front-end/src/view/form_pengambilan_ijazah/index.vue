@@ -1807,6 +1807,8 @@ export default defineComponent({
                         List Form Pengambilan Ijazah (query opsional: <code>?nim=...</code>,
                         <code>?prodi=...</code>,
                         <code>?jenis_kelamin=L|P</code> (atau <code>putra|putri</code>),
+                        <code>?tanggal=YYYY-MM-DD</code> (atau <code>?date=...</code>),
+                        <code>?tanggal_awal=YYYY-MM-DD&amp;tanggal_akhir=YYYY-MM-DD</code> (atau <code>start_date</code>/<code>end_date</code>, <code>date_from</code>/<code>date_to</code>; filter berdasarkan <code>created_at</code>),
                         <code>?search=...</code>,
                         <code>?step_key=keuangan_pondok&amp;step_status=pending</code>,
                         <code>?ready_for_step=baku_kabag</code>,
@@ -1861,6 +1863,12 @@ export default defineComponent({
                   <li>
                     <strong>Filter Putra / Putri (Jenis Kelamin):</strong>
                     <code>?jenis_kelamin=L</code> (atau <code>putra</code>) dan <code>?jenis_kelamin=P</code> (atau <code>putri</code>)
+                  </li>
+                  <li>
+                    <strong>Filter Tanggal (berdasarkan <code>created_at</code>):</strong>
+                    tanggal tunggal <code>?tanggal=2026-12-01</code> (atau <code>?date=...</code>) atau rentang tanggal
+                    <code>?tanggal_awal=2026-12-01&amp;tanggal_akhir=2026-12-31</code>
+                    (alias <code>start_date</code>/<code>end_date</code> atau <code>date_from</code>/<code>date_to</code>; salah satu batas boleh diisi sendiri).
                   </li>
                   <li>
                     <strong>Kunci anti-loncat saat konfirmasi (POST /sign):</strong>

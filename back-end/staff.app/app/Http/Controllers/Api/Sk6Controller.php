@@ -69,12 +69,13 @@ class Sk6Controller extends Controller
 
         $data = $data->paginate($request->input('limit', 10));
         $signatureService = app(Sk6SignatureService::class);
+        $signatureService->expireOverdueSignatures();
         $effectiveDate = $signatureService->getEffectiveDate();
         $effectiveDateFormatted = $signatureService->getEffectiveDateFormatted($effectiveDate);
 
         $formattedData = $data->getCollection()->map(function ($item) use ($signatureService, $effectiveDate, $effectiveDateFormatted) {
             $isTimelineActive = $signatureService->isTimelineActive($item, $effectiveDate);
-            $steps = $isTimelineActive ? $signatureService->formatTimeline($item, false, false) : [];
+            $steps = $isTimelineActive ? $signatureService->formatTimeline($item, false, false, false) : [];
             $signedCount = collect($steps)->where('status', 'approved')->count();
             $recordDate = $signatureService->getRecordEffectiveDate($item);
 
@@ -94,7 +95,7 @@ class Sk6Controller extends Controller
                 'created_at' => $item->created_at,
                 'signed_count' => $signedCount,
                 'total_steps' => count($steps),
-                'is_completed' => $isTimelineActive ? $signatureService->isCompleted($item) : false,
+                'is_completed' => $isTimelineActive ? $signatureService->isCompleted($item, false) : false,
                 'signatures' => $steps,
             ];
         });

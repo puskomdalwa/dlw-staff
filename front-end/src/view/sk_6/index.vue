@@ -24,6 +24,12 @@ interface SignatureStep {
   can_sign_in_staff?: boolean;
   signed_at: string | null;
   signed_at_formatted: string | null;
+  active_duration_months?: number | null;
+  expires_at?: string | null;
+  expires_at_formatted?: string | null;
+  is_expired?: boolean;
+  last_expired_at?: string | null;
+  last_expired_at_formatted?: string | null;
   signed_by_source: string | null;
   notes: string | null;
   signature_token: string;
@@ -775,13 +781,24 @@ export default defineComponent({
                 :class="
                   step.is_signed
                     ? 'bg-success text-white'
+                    : step.is_expired
+                    ? 'bg-danger-transparent text-danger border border-danger'
                     : 'bg-light text-muted border'
+                "
+                :title="
+                  step.is_expired
+                    ? `${step.short_label}: Kadaluarsa — Wajib menghadap kembali`
+                    : ''
                 "
                 style="font-size: 10px"
               >
                 <i
                   :class="
-                    step.is_signed ? 'ri-check-line me-1' : 'ri-time-line me-1'
+                    step.is_signed
+                      ? 'ri-check-line me-1'
+                      : step.is_expired
+                      ? 'ri-error-warning-line me-1'
+                      : 'ri-time-line me-1'
                   "
                 ></i>
                 {{ step.short_label }}
@@ -945,7 +962,11 @@ export default defineComponent({
                       top: '36px',
                       bottom: '0',
                       width: '2px',
-                      backgroundColor: step.is_signed ? '#198754' : '#dee2e6',
+                      backgroundColor: step.is_signed
+                        ? '#198754'
+                        : step.is_expired
+                        ? '#dc3545'
+                        : '#dee2e6',
                     }"
                   ></div>
 
@@ -955,11 +976,14 @@ export default defineComponent({
                       :class="
                         step.is_signed
                           ? 'bg-success text-white'
+                          : step.is_expired
+                          ? 'bg-danger text-white'
                           : 'bg-light text-secondary border'
                       "
                       style="width: 36px; height: 36px"
                     >
                       <i v-if="step.is_signed" class="ri-check-line fs-18"></i>
+                      <i v-else-if="step.is_expired" class="ri-error-warning-line fs-18"></i>
                       <span v-else>{{ step.step_order }}</span>
                     </div>
                   </div>
@@ -967,7 +991,13 @@ export default defineComponent({
                   <div class="flex-grow-1">
                     <div
                       class="card mb-0 shadow-none border"
-                      :class="step.is_signed ? 'border-success' : ''"
+                      :class="
+                        step.is_signed
+                          ? 'border-success'
+                          : step.is_expired
+                          ? 'border-danger'
+                          : ''
+                      "
                     >
                       <div class="card-body p-3">
                         <div
@@ -995,12 +1025,16 @@ export default defineComponent({
                                 :class="
                                   step.is_signed
                                     ? 'bg-success-transparent'
+                                    : step.is_expired
+                                    ? 'bg-danger-transparent text-danger'
                                     : 'bg-warning-transparent'
                                 "
                               >
                                 {{
                                   step.is_signed
                                     ? "Terkonfirmasi QR"
+                                    : step.is_expired
+                                    ? "Kadaluarsa — Wajib Menghadap Kembali"
                                     : "Menunggu Konfirmasi"
                                 }}
                               </span>
@@ -1027,6 +1061,31 @@ export default defineComponent({
                                 • Sumber:
                                 <code>{{ step.signed_by_source }}</code>
                               </span>
+                            </div>
+
+                            <div
+                              v-if="step.is_signed && step.expires_at_formatted"
+                              class="mt-1 fs-12 text-info"
+                            >
+                              <i class="ri-calendar-check-line me-1"></i>
+                              Masa aktif ({{ step.active_duration_months }} bulan) berlaku s/d:
+                              <strong>{{ step.expires_at_formatted }}</strong>
+                            </div>
+
+                            <div
+                              v-else-if="!step.is_signed && step.is_expired"
+                              class="mt-1 fs-12 text-danger fw-medium"
+                            >
+                              <i class="ri-error-warning-line me-1"></i>
+                              Masa aktif habis<span v-if="step.last_expired_at_formatted"> ({{ step.last_expired_at_formatted }})</span> — mahasiswa wajib menghadap kembali.
+                            </div>
+
+                            <div
+                              v-else-if="!step.is_signed && step.active_duration_months"
+                              class="mt-1 fs-12 text-muted"
+                            >
+                              <i class="ri-timer-line me-1"></i>
+                              Masa aktif setelah ACC: {{ step.active_duration_months }} bulan
                             </div>
 
                             <div
@@ -1376,6 +1435,8 @@ export default defineComponent({
                         List SK 6 (query opsional: <code>?nim=...</code>,
                         <code>?prodi_id=...</code>,
                         <code>?jenis_kelamin=L|P</code> (atau <code>putra|putri</code>),
+                        <code>?tanggal=YYYY-MM-DD</code> (atau <code>?date=...</code>),
+                        <code>?tanggal_awal=YYYY-MM-DD&amp;tanggal_akhir=YYYY-MM-DD</code> (atau <code>start_date</code>/<code>end_date</code>, <code>date_from</code>/<code>date_to</code>; filter berdasarkan <code>created_at</code>),
                         <code>?search=...</code>,
                         <code>?step_key=baku_kabag&amp;step_status=pending</code>,
                         <code>?ready_for_step=baku_kabag</code>,
@@ -1430,6 +1491,16 @@ export default defineComponent({
                   <li>
                     <strong>Filter Putra / Putri (Jenis Kelamin):</strong>
                     <code>?jenis_kelamin=L</code> (atau <code>putra</code>) dan <code>?jenis_kelamin=P</code> (atau <code>putri</code>)
+                  </li>
+                  <li>
+                    <strong>Filter Tanggal (berdasarkan <code>created_at</code>):</strong>
+                    tanggal tunggal <code>?tanggal=2026-12-01</code> (atau <code>?date=...</code>) atau rentang tanggal
+                    <code>?tanggal_awal=2026-12-01&amp;tanggal_akhir=2026-12-31</code>
+                    (alias <code>start_date</code>/<code>end_date</code> atau <code>date_from</code>/<code>date_to</code>; salah satu batas boleh diisi sendiri).
+                  </li>
+                  <li>
+                    <strong>Masa aktif TTD (Idaroh Syuun &amp; Keamanan):</strong>
+                    <code>idaroh_syuun</code> berlaku <strong>1 bulan</strong> dan <code>keamanan</code> berlaku <strong>3 bulan</strong> sejak ACC (jika SK 6 belum selesai seluruhnya). Jika lewat, status otomatis kembali <code>pending</code> dengan <code>is_expired: true</code> &amp; <code>last_expired_at</code> terisi.
                   </li>
                   <li>
                     <strong>Kunci anti-loncat saat konfirmasi (POST /sign):</strong>

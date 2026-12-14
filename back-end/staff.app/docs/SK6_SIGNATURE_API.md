@@ -27,6 +27,13 @@ API ini digunakan untuk menghubungkan modul **SK 6** dengan website lain (misaln
 | 4 | `baku_kabag` | Kabag BAKU |
 | 5 | `baku_aupk` | Kepala Biro AUPK |
 | 6 | `idaroh_syuun` | Idaroh Syuun |
+| 7 | `warek_1` | Wakil Rektor 1 |
+
+> **Masa Aktif TTD (`idaroh_syuun` & `keamanan`):**
+> - `idaroh_syuun` memiliki masa aktif **1 bulan** sejak waktu ACC (`signed_at`).
+> - `keamanan` memiliki masa aktif **3 bulan** sejak waktu ACC (`signed_at`).
+> - Jika seluruh tahap SK 6 sudah selesai (`is_completed = true`), masa aktif **tidak** lagi kedaluwarsa.
+> - Jika melewati `expires_at` sebelum SK 6 selesai, status otomatis kembali `pending` (centang & QR hilang) dan field `is_expired: true` serta `last_expired_at` terisi sebagai penanda bahwa mahasiswa wajib menghadap kembali.
 
 ---
 

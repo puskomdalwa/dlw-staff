@@ -12,10 +12,12 @@ use App\Models\SuratKeterangan6;
 use App\Models\SuratKeteranganLulusMataKuliah;
 use App\Models\TandaTangan;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\CarbonInterface;
 use chillerlan\QRCode\QRCode;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class Sk6SignatureService
@@ -49,6 +51,113 @@ class Sk6SignatureService
     public const STAFF_SIGNABLE_STEPS = [
         'keamanan',
     ];
+
+    public const STEP_EXPIRY_MONTHS = [
+        'idaroh_syuun' => 1,
+        'keamanan' => 3,
+    ];
+
+    private static ?bool $expiryColumnsReady = null;
+
+    public function getExpiryMonthsForStep(string $stepKey): ?int
+    {
+        return self::STEP_EXPIRY_MONTHS[$stepKey] ?? null;
+    }
+
+    public function calculateExpiresAt(string $stepKey, CarbonInterface $signedAt): ?CarbonInterface
+    {
+        $months = $this->getExpiryMonthsForStep($stepKey);
+        if ($months === null) {
+            return null;
+        }
+
+        return $signedAt->copy()->addMonths($months);
+    }
+
+    private function hasExpirationColumns(): bool
+    {
+        if (self::$expiryColumnsReady === true) {
+            return true;
+        }
+
+        $ready = Schema::hasColumns('sk6_signatures', ['expires_at', 'last_expired_at']);
+        if ($ready) {
+            self::$expiryColumnsReady = true;
+        }
+
+        return $ready;
+    }
+
+    /**
+     * Lazy check & batch expiration for overdue idaroh_syuun (1 month) and keamanan (3 months) signatures.
+     * Signatures belonging to completed SK6 records never expire.
+     */
+    public function expireOverdueSignatures(?int $sk6Id = null): int
+    {
+        if (!$this->hasExpirationColumns()) {
+            return 0;
+        }
+
+        $now = now();
+        $query = Sk6Signature::query()
+            ->whereIn('step_key', array_keys(self::STEP_EXPIRY_MONTHS))
+            ->where('status', 'approved')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<=', $now);
+
+        if ($sk6Id !== null) {
+            $query->where('surat_keterangan_6_id', $sk6Id);
+        }
+
+        $candidates = $query->get(['id', 'surat_keterangan_6_id']);
+        if ($candidates->isEmpty()) {
+            return 0;
+        }
+
+        $sk6Ids = $candidates->pluck('surat_keterangan_6_id')->unique()->values()->all();
+        $totalRequiredSteps = count(self::STEP_ORDER);
+
+        $approvedCounts = Sk6Signature::query()
+            ->selectRaw('surat_keterangan_6_id, COUNT(*) as approved_count')
+            ->whereIn('surat_keterangan_6_id', $sk6Ids)
+            ->whereIn('step_key', array_keys(self::STEP_ORDER))
+            ->where('status', 'approved')
+            ->groupBy('surat_keterangan_6_id')
+            ->pluck('approved_count', 'surat_keterangan_6_id');
+
+        $incompleteSk6Ids = collect($sk6Ids)
+            ->filter(fn ($id) => (int) ($approvedCounts[$id] ?? 0) < $totalRequiredSteps)
+            ->values()
+            ->all();
+
+        if (empty($incompleteSk6Ids)) {
+            return 0;
+        }
+
+        $idsToExpire = $candidates
+            ->whereIn('surat_keterangan_6_id', $incompleteSk6Ids)
+            ->pluck('id')
+            ->values()
+            ->all();
+
+        if (empty($idsToExpire)) {
+            return 0;
+        }
+
+        return Sk6Signature::query()
+            ->whereIn('id', $idsToExpire)
+            ->where('status', 'approved')
+            ->where('expires_at', '<=', $now)
+            ->update([
+                'status' => 'pending',
+                'signed_at' => null,
+                'signed_by_source' => null,
+                'signed_by_user_id' => null,
+                'notes' => null,
+                'expires_at' => null,
+                'last_expired_at' => $now,
+            ]);
+    }
 
     public function isStaffSignableStep(string $stepKey): bool
     {
@@ -508,15 +617,26 @@ class Sk6SignatureService
     /**
      * Format timeline steps for API / UI responses.
      */
-    public function formatTimeline(SuratKeterangan6 $sk6, bool $withQrDataUri = false, bool $includeHidden = true): array
+    public function formatTimeline(SuratKeterangan6 $sk6, bool $withQrDataUri = false, bool $includeHidden = true, bool $checkExpiry = true): array
     {
-        $steps = $this->ensureStepsForSk6($sk6);
-        if (!$includeHidden) {
-            $steps = $steps->reject(fn (Sk6Signature $step) => in_array($step->step_key, self::HIDDEN_TIMELINE_STEPS, true))->values();
+        if ($checkExpiry) {
+            $this->expireOverdueSignatures($sk6->id);
         }
 
-        return $steps->values()->map(function (Sk6Signature $step, int $idx) use ($withQrDataUri, $includeHidden) {
+        $allSteps = $this->ensureStepsForSk6($sk6);
+        $isCompleted = $allSteps->count() === count(self::STEP_ORDER)
+            && $allSteps->every(fn (Sk6Signature $s) => $s->status === 'approved');
+
+        $steps = $includeHidden
+            ? $allSteps
+            : $allSteps->reject(fn (Sk6Signature $step) => in_array($step->step_key, self::HIDDEN_TIMELINE_STEPS, true))->values();
+
+        return $steps->values()->map(function (Sk6Signature $step, int $idx) use ($withQrDataUri, $includeHidden, $isCompleted) {
             $verifyUrl = url('/verify/sk6/' . $step->signature_token);
+            $expiryMonths = $this->getExpiryMonthsForStep($step->step_key);
+            $hasActiveExpiry = !$isCompleted && $step->status === 'approved' && $step->expires_at !== null;
+            $isExpired = $step->status === 'pending' && $step->last_expired_at !== null;
+
             $item = [
                 'id' => $step->id,
                 'step_order' => $includeHidden ? $step->step_order : ($idx + 1),
@@ -531,6 +651,16 @@ class Sk6SignatureService
                 'signed_at' => $step->signed_at?->toIso8601String(),
                 'signed_at_formatted' => $step->signed_at
                     ? $step->signed_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB'
+                    : null,
+                'active_duration_months' => $expiryMonths,
+                'expires_at' => $hasActiveExpiry ? $step->expires_at->toIso8601String() : null,
+                'expires_at_formatted' => $hasActiveExpiry
+                    ? $step->expires_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB'
+                    : null,
+                'is_expired' => $isExpired,
+                'last_expired_at' => $step->last_expired_at?->toIso8601String(),
+                'last_expired_at_formatted' => $step->last_expired_at
+                    ? $step->last_expired_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB'
                     : null,
                 'signed_by_source' => $step->signed_by_source,
                 'notes' => $step->notes,
@@ -555,6 +685,8 @@ class Sk6SignatureService
             throw new \InvalidArgumentException("Step key '{$stepKey}' tidak valid.");
         }
 
+        $this->expireOverdueSignatures($sk6->id);
+
         $steps = $this->ensureStepsForSk6($sk6);
         SignatureStepFilter::assertPrerequisitesSatisfied(
             $steps,
@@ -567,12 +699,18 @@ class Sk6SignatureService
         /** @var Sk6Signature $step */
         $step = $steps->firstWhere('step_key', $stepKey);
 
+        $signedAt = now();
         $update = [
             'status' => 'approved',
-            'signed_at' => now(),
+            'signed_at' => $signedAt,
             'signed_by_source' => $options['source'] ?? 'web_staff',
             'signed_by_user_id' => $options['user_id'] ?? null,
         ];
+
+        if ($this->hasExpirationColumns()) {
+            $update['expires_at'] = $this->calculateExpiresAt($stepKey, $signedAt);
+            $update['last_expired_at'] = null;
+        }
 
         if (!empty($options['signer_name'])) {
             $update['signer_name'] = trim((string) $options['signer_name']);
@@ -593,7 +731,7 @@ class Sk6SignatureService
         $step->update($update);
         $sk6->refresh();
 
-        if ($this->isCompleted($sk6)) {
+        if ($this->isCompleted($sk6, false)) {
             $this->regenerateSignedSk6Pdf($sk6);
             $this->queueCompleteDriveUpload($sk6);
         }
@@ -614,13 +752,20 @@ class Sk6SignatureService
         /** @var Sk6Signature $step */
         $step = $steps->firstWhere('step_key', $stepKey);
 
-        $step->update([
+        $update = [
             'status' => 'pending',
             'signed_at' => null,
             'signed_by_source' => null,
             'signed_by_user_id' => null,
             'notes' => null,
-        ]);
+        ];
+
+        if ($this->hasExpirationColumns()) {
+            $update['expires_at'] = null;
+            $update['last_expired_at'] = null;
+        }
+
+        $step->update($update);
 
         $sk6->refresh();
         $this->clearOldDriveFile($sk6);
@@ -631,8 +776,12 @@ class Sk6SignatureService
     /**
      * Check whether all 5 required QR signature steps are approved.
      */
-    public function isCompleted(SuratKeterangan6 $sk6): bool
+    public function isCompleted(SuratKeterangan6 $sk6, bool $checkExpiry = true): bool
     {
+        if ($checkExpiry) {
+            $this->expireOverdueSignatures($sk6->id);
+        }
+
         $steps = $this->ensureStepsForSk6($sk6);
         return $steps->count() === count(self::STEP_ORDER)
             && $steps->every(fn (Sk6Signature $s) => $s->status === 'approved');

@@ -15,12 +15,20 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class Sk6SignatureTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function afterRefreshingDatabase(): void
+    {
+        if (!Schema::hasColumns('sk6_signatures', ['expires_at', 'last_expired_at'])) {
+            $this->artisan('migrate', ['--path' => 'database/migrations/update-sk6-expired']);
+        }
+    }
 
     protected function setUp(): void
     {
@@ -800,5 +808,269 @@ class Sk6SignatureTest extends TestCase
             ->getJson('/api/external/sk6')
             ->assertStatus(200)
             ->assertJsonPath('data.total', 2);
+    }
+
+    public function test_idaroh_syuun_and_keamanan_expire_when_sk6_incomplete_and_can_resign(): void
+    {
+        Queue::fake();
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-01 10:00:00'));
+
+        [$user, $prodi, $sk6] = $this->seedSk6Scenario();
+        $apiKey = IntegrationApiKey::getOrCreateDefault($user->id)->api_key;
+
+        // Sign kaprodi (no expiry), keamanan (3 months), and idaroh_syuun (1 month)
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6->id}/sign", ['step_key' => 'kaprodi'])
+            ->assertStatus(200);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6->id}/sign", ['step_key' => 'keamanan'])
+            ->assertStatus(200);
+        $idarohRes = $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6->id}/sign", ['step_key' => 'idaroh_syuun'])
+            ->assertStatus(200);
+
+        $steps = collect($idarohRes->json('data.sk6.steps'))->keyBy('step_key');
+        $this->assertNull($steps['kaprodi']['expires_at']);
+        $this->assertNull($steps['kaprodi']['active_duration_months']);
+        $this->assertSame(3, $steps['keamanan']['active_duration_months']);
+        $this->assertSame(1, $steps['idaroh_syuun']['active_duration_months']);
+
+        $keamananExpiresAt = \Carbon\Carbon::parse($steps['keamanan']['expires_at']);
+        $idarohExpiresAt = \Carbon\Carbon::parse($steps['idaroh_syuun']['expires_at']);
+        $this->assertSame('2027-03-01 10:00:00', $keamananExpiresAt->copy()->timezone(config('app.timezone'))->format('Y-m-d H:i:s'));
+        $this->assertSame('2027-01-01 10:00:00', $idarohExpiresAt->copy()->timezone(config('app.timezone'))->format('Y-m-d H:i:s'));
+
+        $idarohToken = $steps['idaroh_syuun']['signature_token'];
+        $keamananToken = $steps['keamanan']['signature_token'];
+
+        // After 1 month + 1 minute: idaroh_syuun expires via lazy check, keamanan & kaprodi stay approved
+        $this->travelTo(\Carbon\Carbon::parse('2027-01-01 10:01:00'));
+
+        $listAfterOneMonth = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6')
+            ->assertStatus(200);
+        $steps1 = collect($listAfterOneMonth->json('data.items.0.steps'))->keyBy('step_key');
+
+        $this->assertTrue($steps1['kaprodi']['is_signed']);
+        $this->assertTrue($steps1['keamanan']['is_signed']);
+        $this->assertFalse($steps1['keamanan']['is_expired']);
+
+        $this->assertSame('pending', $steps1['idaroh_syuun']['status']);
+        $this->assertFalse($steps1['idaroh_syuun']['is_signed']);
+        $this->assertTrue($steps1['idaroh_syuun']['is_expired']);
+        $this->assertNotNull($steps1['idaroh_syuun']['last_expired_at']);
+        $this->assertNull($steps1['idaroh_syuun']['signed_at']);
+
+        // Verify JSON & Verify Page reflect expired status without QR
+        $this->getJson("/api/sk6/verify/{$idarohToken}")
+            ->assertStatus(404)
+            ->assertJsonPath('verified', false)
+            ->assertJsonPath('is_expired', true);
+
+        $this->get("/verify/sk6/{$idarohToken}")
+            ->assertStatus(200)
+            ->assertSee('Tanda Tangan QR Kadaluarsa')
+            ->assertSee('Kadaluarsa');
+
+        // After 3 months + 1 minute: keamanan also expires, blocking sequential step baku_kabag
+        $this->travelTo(\Carbon\Carbon::parse('2027-03-01 10:01:00'));
+
+        // Sign kkn first so kaprodi & kkn are approved, while keamanan is overdue
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6->id}/sign", ['step_key' => 'kkn'])
+            ->assertStatus(200);
+
+        // Attempting to sign baku_kabag with require_previous_approved must fail (422) because keamanan expired
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$sk6->id}/sign", [
+                'step_key' => 'baku_kabag',
+                'require_previous_approved' => true,
+            ])
+            ->assertStatus(422);
+
+        $timelineRes = $this->actingAs($user, 'sanctum')
+            ->getJson("/api/sk6/{$sk6->id}/signatures")
+            ->assertStatus(200);
+        $tlSteps = collect($timelineRes->json('data.steps'))->keyBy('step_key');
+        $this->assertFalse($tlSteps['keamanan']['is_signed']);
+        $this->assertTrue($tlSteps['keamanan']['is_expired']);
+        $this->assertArrayNotHasKey('qr_data_uri', $tlSteps['keamanan']);
+
+        $this->getJson("/api/sk6/verify/{$keamananToken}")
+            ->assertStatus(404)
+            ->assertJsonPath('is_expired', true);
+
+        // Re-signing keamanan clears is_expired and sets new 3-month expires_at
+        $resigned = $this->actingAs($user, 'sanctum')
+            ->postJson("/api/sk6/{$sk6->id}/signatures/keamanan/confirm")
+            ->assertStatus(200);
+        $resignedSteps = collect($resigned->json('data.steps'))->keyBy('step_key');
+        $this->assertTrue($resignedSteps['keamanan']['is_signed']);
+        $this->assertFalse($resignedSteps['keamanan']['is_expired']);
+        $this->assertNull($resignedSteps['keamanan']['last_expired_at']);
+        $this->assertArrayHasKey('qr_data_uri', $resignedSteps['keamanan']);
+
+        $this->travelBack();
+    }
+
+    public function test_completed_sk6_never_expires_and_artisan_command_only_expires_incomplete(): void
+    {
+        Queue::fake();
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-01 10:00:00'));
+
+        [$user, $prodi, $completedSk6] = $this->seedSk6Scenario();
+        $apiKey = IntegrationApiKey::getOrCreateDefault($user->id)->api_key;
+
+        // Complete all 7 steps on $completedSk6
+        foreach (['kaprodi', 'kkn', 'keamanan', 'baku_kabag', 'baku_aupk', 'idaroh_syuun', 'warek_1'] as $stepKey) {
+            $this->withHeader('X-API-Key', $apiKey)
+                ->postJson("/api/external/sk6/{$completedSk6->id}/sign", ['step_key' => $stepKey])
+                ->assertStatus(200);
+        }
+
+        // Create a second incomplete SK6 with only idaroh_syuun signed
+        $incompleteSk6 = SuratKeterangan6::create([
+            'prodi_id' => $completedSk6->prodi_id,
+            'surat_keterangan_lulus_mata_kuliah_id' => $completedSk6->surat_keterangan_lulus_mata_kuliah_id,
+            'surat_keterangan_administrasi_keuangan_id' => $completedSk6->surat_keterangan_administrasi_keuangan_id,
+            'surat_keterangan_tasma_kkn_ppl_id' => $completedSk6->surat_keterangan_tasma_kkn_ppl_id,
+            'surat_keterangan_ujian_komprehensif_diniyah_id' => $completedSk6->surat_keterangan_ujian_komprehensif_diniyah_id,
+            'surat_keterangan_qismul_aman_id' => $completedSk6->surat_keterangan_qismul_aman_id,
+            'nama_mhs' => 'Budi Santoso',
+            'nim' => '202285290099',
+            'tanggal' => '2026-12-01',
+        ]);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->postJson("/api/external/sk6/{$incompleteSk6->id}/sign", ['step_key' => 'idaroh_syuun'])
+            ->assertStatus(200);
+
+        // Travel 6 months into the future
+        $this->travelTo(\Carbon\Carbon::parse('2027-06-01 10:00:00'));
+
+        // Run artisan command directly (simulating daily scheduler)
+        $this->artisan('sk6:expire-signatures')
+            ->expectsOutputToContain('Total tanda tangan SK6 kadaluarsa yang direset: 1')
+            ->assertExitCode(0);
+
+        // Completed SK6 remains 100% approved & completed
+        $completedRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/sk6/{$completedSk6->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.is_completed', true);
+        $completedSteps = collect($completedRes->json('data.steps'))->keyBy('step_key');
+        $this->assertTrue($completedSteps['idaroh_syuun']['is_signed']);
+        $this->assertFalse($completedSteps['idaroh_syuun']['is_expired']);
+        $this->assertTrue($completedSteps['keamanan']['is_signed']);
+        $this->assertFalse($completedSteps['keamanan']['is_expired']);
+
+        // Incomplete SK6's idaroh_syuun was expired
+        $incompleteRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/sk6/{$incompleteSk6->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.is_completed', false);
+        $incompleteSteps = collect($incompleteRes->json('data.steps'))->keyBy('step_key');
+        $this->assertFalse($incompleteSteps['idaroh_syuun']['is_signed']);
+        $this->assertTrue($incompleteSteps['idaroh_syuun']['is_expired']);
+
+        $this->travelBack();
+    }
+
+    public function test_external_api_filters_sk6_by_created_at_single_date_and_date_range(): void
+    {
+        [$user, $prodi, $sk6A] = $this->seedSk6Scenario();
+        $apiKey = IntegrationApiKey::getOrCreateDefault($user->id)->api_key;
+
+        $sk6B = SuratKeterangan6::create([
+            'prodi_id' => $prodi->id,
+            'surat_keterangan_lulus_mata_kuliah_id' => $sk6A->surat_keterangan_lulus_mata_kuliah_id,
+            'surat_keterangan_administrasi_keuangan_id' => $sk6A->surat_keterangan_administrasi_keuangan_id,
+            'surat_keterangan_tasma_kkn_ppl_id' => $sk6A->surat_keterangan_tasma_kkn_ppl_id,
+            'surat_keterangan_ujian_komprehensif_diniyah_id' => $sk6A->surat_keterangan_ujian_komprehensif_diniyah_id,
+            'surat_keterangan_qismul_aman_id' => $sk6A->surat_keterangan_qismul_aman_id,
+            'nama_mhs' => 'Mahasiswa Dua',
+            'nim' => '202285290002',
+            'tanggal' => '2026-12-01', // intentionally differs from created_at to prove created_at is used
+        ]);
+
+        $sk6C = SuratKeterangan6::create([
+            'prodi_id' => $prodi->id,
+            'surat_keterangan_lulus_mata_kuliah_id' => $sk6A->surat_keterangan_lulus_mata_kuliah_id,
+            'surat_keterangan_administrasi_keuangan_id' => $sk6A->surat_keterangan_administrasi_keuangan_id,
+            'surat_keterangan_tasma_kkn_ppl_id' => $sk6A->surat_keterangan_tasma_kkn_ppl_id,
+            'surat_keterangan_ujian_komprehensif_diniyah_id' => $sk6A->surat_keterangan_ujian_komprehensif_diniyah_id,
+            'surat_keterangan_qismul_aman_id' => $sk6A->surat_keterangan_qismul_aman_id,
+            'nama_mhs' => 'Mahasiswa Tiga',
+            'nim' => '202285290003',
+            'tanggal' => '2026-12-01',
+        ]);
+
+        // Update created_at distinctly for each row
+        \Illuminate\Support\Facades\DB::table('surat_keterangan_6')
+            ->where('id', $sk6A->id)
+            ->update(['tanggal' => '2026-12-05', 'created_at' => '2026-12-01 08:15:00', 'updated_at' => '2026-12-01 08:15:00']);
+        \Illuminate\Support\Facades\DB::table('surat_keterangan_6')
+            ->where('id', $sk6B->id)
+            ->update(['created_at' => '2026-12-05 14:30:00', 'updated_at' => '2026-12-05 14:30:00']);
+        \Illuminate\Support\Facades\DB::table('surat_keterangan_6')
+            ->where('id', $sk6C->id)
+            ->update(['created_at' => '2026-12-10 23:59:59', 'updated_at' => '2026-12-10 23:59:59']);
+
+        // Single date via `tanggal`
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal=2026-12-05')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6B->id);
+
+        // Single date via `date` alias
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?date=2026-12-01')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6A->id);
+
+        // Date range via `tanggal_awal` & `tanggal_akhir`
+        $rangeRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal_awal=2026-12-01&tanggal_akhir=2026-12-05')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+        $this->assertSame([$sk6B->id, $sk6A->id], array_column($rangeRes->json('data.items'), 'id'));
+
+        // Date range via `start_date` & `end_date` aliases
+        $aliasRangeRes = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?start_date=2026-12-05&end_date=2026-12-10')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 2);
+        $this->assertSame([$sk6C->id, $sk6B->id], array_column($aliasRangeRes->json('data.items'), 'id'));
+
+        // Open-ended range: `date_from` only and `date_to` only
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?date_from=2026-12-10')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6C->id);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?date_to=2026-12-01')
+            ->assertStatus(200)
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $sk6A->id);
+
+        // Validation errors return 422
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal=2026-02-30')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal_awal=2026-12-10&tanggal_akhir=2026-12-01')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6?tanggal=2026-12-05&tanggal_awal=2026-12-01')
+            ->assertStatus(422)
+            ->assertJsonPath('status', false);
     }
 }

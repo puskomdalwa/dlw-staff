@@ -73,6 +73,10 @@
             border-color: #86efac;
             background: #f0fdf4;
         }
+        .step.expired {
+            border-color: #fca5a5;
+            background: #fef2f2;
+        }
         .badge {
             padding: 3px 8px;
             border-radius: 999px;
@@ -87,21 +91,31 @@
             background: #f3f4f6;
             color: #6b7280;
         }
+        .badge-expired {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
     </style>
 </head>
 <body>
+    @php
+        $isExpiredSignature = $signature && $signature->status === 'pending' && $signature->last_expired_at !== null;
+    @endphp
     <div class="card">
         <div class="header">
             @if($signature && $signature->status === 'approved')
                 <h1>Tanda Tangan QR Terverifikasi</h1>
                 <p>Dokumen SK 6 UII Darullughah Wadda'wah</p>
+            @elseif($isExpiredSignature)
+                <h1>Tanda Tangan QR Kadaluarsa</h1>
+                <p>Masa aktif tanda tangan telah habis. Mahasiswa wajib menghadap kembali.</p>
             @else
                 <h1>Tanda Tangan Tidak Valid / Belum Dikonfirmasi</h1>
                 <p>Token verifikasi tidak ditemukan atau masih berstatus pending.</p>
             @endif
         </div>
         <div class="body">
-            @if($signature && $signature->status === 'approved' && $sk6)
+            @if($signature && $sk6 && ($signature->status === 'approved' || $isExpiredSignature))
                 <table>
                     <tr>
                         <td class="label">Nama Mahasiswa</td>
@@ -119,36 +133,57 @@
                         <td class="label">Jabatan / Title</td>
                         <td><strong>{{ $signature->title }}</strong></td>
                     </tr>
-                    <tr>
-                        <td class="label">Nama Penandatangan</td>
-                        <td>{{ $signature->signer_name ?: '-' }}</td>
-                    </tr>
-                    @if(!empty($signature->signer_nidn))
-                    <tr>
-                        <td class="label">NIDN / NIY</td>
-                        <td>{{ $signature->signer_nidn }}</td>
-                    </tr>
+                    @if($signature->status === 'approved')
+                        <tr>
+                            <td class="label">Nama Penandatangan</td>
+                            <td>{{ $signature->signer_name ?: '-' }}</td>
+                        </tr>
+                        @if(!empty($signature->signer_nidn))
+                        <tr>
+                            <td class="label">NIDN / NIY</td>
+                            <td>{{ $signature->signer_nidn }}</td>
+                        </tr>
+                        @endif
+                        <tr>
+                            <td class="label">Waktu Konfirmasi</td>
+                            <td>{{ $signature->signed_at ? $signature->signed_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB' : '-' }}</td>
+                        </tr>
+                        @if(empty($isCompleted) && !empty($signature->expires_at))
+                        <tr>
+                            <td class="label">Masa Aktif Berlaku s/d</td>
+                            <td>{{ $signature->expires_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB' }}</td>
+                        </tr>
+                        @endif
+                        <tr>
+                            <td class="label">Sumber Konfirmasi</td>
+                            <td>{{ $signature->signed_by_source ?? '-' }}</td>
+                        </tr>
+                    @else
+                        <tr>
+                            <td class="label">Status</td>
+                            <td style="color:#b91c1c;font-weight:600;">Kadaluarsa — Mahasiswa wajib menghadap kembali</td>
+                        </tr>
+                        <tr>
+                            <td class="label">Kadaluarsa Pada</td>
+                            <td>{{ $signature->last_expired_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB' }}</td>
+                        </tr>
                     @endif
-                    <tr>
-                        <td class="label">Waktu Konfirmasi</td>
-                        <td>{{ $signature->signed_at ? $signature->signed_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB' : '-' }}</td>
-                    </tr>
-                    <tr>
-                        <td class="label">Sumber Konfirmasi</td>
-                        <td>{{ $signature->signed_by_source ?? '-' }}</td>
-                    </tr>
                 </table>
 
                 @if(!empty($timeline))
                     <div class="timeline-title">Status Timeline TTD SK 6</div>
                     @foreach($timeline as $item)
-                        <div class="step {{ $item['is_signed'] ? 'active' : '' }}">
+                        @php $stepExpired = !empty($item['is_expired']); @endphp
+                        <div class="step {{ $item['is_signed'] ? 'active' : ($stepExpired ? 'expired' : '') }}">
                             <div>
                                 <strong>{{ $item['step_order'] }}. {{ $item['step_key'] === 'baku_aupk' ? 'BAKU' : $item['title'] }}</strong><br>
                                 <span style="color:#6b7280;">{{ $item['signer_name'] ?: '-' }}</span>
+                                @if($stepExpired && !empty($item['last_expired_at_formatted']))
+                                    <br><span style="color:#b91c1c;font-size:11px;">Kadaluarsa pada {{ $item['last_expired_at_formatted'] }} — wajib menghadap kembali</span>
+                                @endif
                             </div>
-                            <span class="badge {{ $item['is_signed'] ? 'badge-ok' : 'badge-wait' }}">
-                                {{ $item['is_signed'] ? 'Terkonfirmasi' : 'Menunggu' }}
+                            <span class="badge {{ $item['is_signed'] ? 'badge-ok' : ($stepExpired ? 'badge-expired' : 'badge-wait') }}">
+                                {{ $item['is_signed'] ? 'Terkonfirmasi' : ($stepExpired ? 'Kadaluarsa' : 'Menunggu') }}
                             </span>
                         </div>
                     @endforeach
