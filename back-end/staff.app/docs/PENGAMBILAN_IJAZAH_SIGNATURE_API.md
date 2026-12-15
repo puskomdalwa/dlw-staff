@@ -50,6 +50,14 @@ Query params opsional:
 - `GET /api/external/form-pengambilan-ijazah/{id}`
 - `GET /api/external/form-pengambilan-ijazah/by-nim/{nim}`
 
+### B2. Endpoint `/all` (Semua Data + Flag `is_timeline_active`)
+Jika website eksternal membutuhkan **seluruh data** (termasuk data sebelum `tanggal_diberlakukan`) dengan flag status timeline:
+- `GET /api/external/form-pengambilan-ijazah/all`
+- `GET /api/external/form-pengambilan-ijazah/all/{id}`
+- `GET /api/external/form-pengambilan-ijazah/all/by-nim/{nim}`
+
+Setiap item menyertakan field tambahan: `is_timeline_active` (`true`/`false`), `record_date`, `tanggal_diberlakukan`, dan `tanggal_diberlakukan_formatted` (serta `integration_settings` di response `GET /all`). Jika `is_timeline_active: false`, maka `steps: []`, `signed_count: 0`, `total_steps: 0`, `is_completed: false`, dan `POST /sign` / `POST /revoke` tetap ditolak (`404`).
+
 ### C. Konfirmasi TTD QR (Sign)
 - `POST /api/external/form-pengambilan-ijazah/{id}/sign`
 - `POST /api/external/form-pengambilan-ijazah/by-nim/{nim}/sign`

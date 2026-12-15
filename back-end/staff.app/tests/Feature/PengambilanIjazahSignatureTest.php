@@ -878,6 +878,38 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->postJson("/api/external/form-pengambilan-ijazah/{$formOld->id}/revoke", ['step_key' => 'keuangan_pondok'])
             ->assertStatus(404);
 
+        // External /all endpoints expose ALL records (including pre-cutoff) with is_timeline_active flag
+        $extAllList = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah/all')
+            ->assertStatus(200)
+            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.total', 2);
+
+        $extAllRows = collect($extAllList->json('data.items'))->keyBy('id');
+        $this->assertFalse($extAllRows[$formOld->id]['is_timeline_active']);
+        $this->assertSame('2026-11-20', $extAllRows[$formOld->id]['tanggal_diberlakukan']);
+        $this->assertSame([], $extAllRows[$formOld->id]['steps']);
+        $this->assertSame(0, $extAllRows[$formOld->id]['total_steps']);
+        $this->assertFalse($extAllRows[$formOld->id]['is_completed']);
+
+        $this->assertTrue($extAllRows[$formNew->id]['is_timeline_active']);
+        $this->assertSame('2026-11-20', $extAllRows[$formNew->id]['tanggal_diberlakukan']);
+        $this->assertCount(5, $extAllRows[$formNew->id]['steps']);
+
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/form-pengambilan-ijazah/all/{$formOld->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $formOld->id)
+            ->assertJsonPath('data.is_timeline_active', false)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.steps', []);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/form-pengambilan-ijazah/all/by-nim/20227701')
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $formOld->id)
+            ->assertJsonPath('data.is_timeline_active', false)
+            ->assertJsonPath('data.steps', []);
+
         // Active record can be signed normally via external API
         $this->withHeader('X-API-Key', $apiKey)
             ->postJson('/api/external/form-pengambilan-ijazah/by-nim/20227702/sign', [
