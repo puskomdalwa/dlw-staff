@@ -72,10 +72,6 @@ Contoh Response `200 OK`:
         "prodi_nama": "Pendidikan Bahasa Arab",
         "jenis_kelamin": "L",
         "tanggal": "2026-11-21",
-        "record_date": "2026-11-21",
-        "is_timeline_active": true,
-        "tanggal_diberlakukan": "2026-11-20",
-        "tanggal_diberlakukan_formatted": "20 November 2026",
         "signed_count": 1,
         "total_steps": 6,
         "is_completed": false,
@@ -98,17 +94,9 @@ Contoh Response `200 OK`:
       }
     ]
   },
-  "integration_settings": {
-    "tanggal_diberlakukan": "2026-11-20",
-    "tanggal_diberlakukan_formatted": "20 November 2026"
-  },
   "message": "Daftar SK6 berhasil diambil"
 }
 ```
-
-> **Catatan `is_timeline_active`:**
-> - Semua data tetap dikembalikan pada endpoint `GET` (baik sebelum maupun sesudah `tanggal_diberlakukan`).
-> - Jika data berada **sebelum `tanggal_diberlakukan`**, maka `is_timeline_active: false`, `steps: []`, `signed_count: 0`, `total_steps: 0`, `is_completed: false`, serta endpoint `POST /{id}/sign` & `POST /{id}/revoke` tetap diblokir (`404`).
 
 ### B. Detail SK 6 berdasarkan ID atau NIM
 - `GET /{id}`

@@ -854,39 +854,20 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->getJson("/api/form-pengambilan-ijazah/download-pdf/{$formOld->id}")
             ->assertStatus(422);
 
-        // External list exposes ALL records (including pre-cutoff) with is_timeline_active flag
-        $extList = $this->withHeader('X-API-Key', $apiKey)
+        // External list ONLY exposes records with created_at >= 2026-11-20
+        $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/form-pengambilan-ijazah')
             ->assertStatus(200)
-            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
-            ->assertJsonPath('data.total', 2);
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.items.0.id', $formNew->id);
 
-        $extRows = collect($extList->json('data.items'))->keyBy('id');
-        $this->assertFalse($extRows[$formOld->id]['is_timeline_active']);
-        $this->assertSame('2026-11-20', $extRows[$formOld->id]['tanggal_diberlakukan']);
-        $this->assertSame([], $extRows[$formOld->id]['steps']);
-        $this->assertSame(0, $extRows[$formOld->id]['total_steps']);
-        $this->assertFalse($extRows[$formOld->id]['is_completed']);
-
-        $this->assertTrue($extRows[$formNew->id]['is_timeline_active']);
-        $this->assertSame('2026-11-20', $extRows[$formNew->id]['tanggal_diberlakukan']);
-        $this->assertCount(5, $extRows[$formNew->id]['steps']);
-
-        // External GET show / by-nim on pre-cutoff record return 200 with is_timeline_active=false,
-        // while POST sign / revoke remain blocked (404)
+        // External show / sign / revoke / by-nim on pre-cutoff record return 404
         $this->withHeader('X-API-Key', $apiKey)
             ->getJson("/api/external/form-pengambilan-ijazah/{$formOld->id}")
-            ->assertStatus(200)
-            ->assertJsonPath('data.id', $formOld->id)
-            ->assertJsonPath('data.is_timeline_active', false)
-            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20')
-            ->assertJsonPath('data.steps', []);
+            ->assertStatus(404);
         $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/form-pengambilan-ijazah/by-nim/20227701')
-            ->assertStatus(200)
-            ->assertJsonPath('data.id', $formOld->id)
-            ->assertJsonPath('data.is_timeline_active', false)
-            ->assertJsonPath('data.steps', []);
+            ->assertStatus(404);
         $this->withHeader('X-API-Key', $apiKey)
             ->postJson("/api/external/form-pengambilan-ijazah/{$formOld->id}/sign", ['step_key' => 'keuangan_pondok'])
             ->assertStatus(404);
@@ -905,17 +886,16 @@ class PengambilanIjazahSignatureTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.form.signed_count', 1);
 
-        // Resetting tanggal_diberlakukan = null restores is_timeline_active=true for all records
+        // Resetting tanggal_diberlakukan = null restores all records
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/form-pengambilan-ijazah/integration-config', ['tanggal_diberlakukan' => null])
             ->assertStatus(200)
             ->assertJsonPath('data.tanggal_diberlakukan', null);
 
-        $extAfterReset = $this->withHeader('X-API-Key', $apiKey)
+        $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/form-pengambilan-ijazah')
             ->assertStatus(200)
             ->assertJsonPath('data.total', 2);
-        $this->assertTrue(collect($extAfterReset->json('data.items'))->every(fn ($row) => $row['is_timeline_active'] === true));
     }
 
     public function test_external_api_filters_pengambilan_ijazah_by_created_at_single_date_and_date_range(): void
