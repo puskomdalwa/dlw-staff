@@ -765,17 +765,33 @@ class Sk6SignatureTest extends TestCase
             ->getJson("/api/sk6/download-pdf/{$sk6Old->id}")
             ->assertStatus(422);
 
-        // External list ONLY exposes records >= 2026-11-20
+        // External list exposes ALL records (including pre-cutoff) with is_timeline_active flag
         $extList = $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/sk6');
         $extList->assertStatus(200)
-            ->assertJsonPath('data.total', 1)
-            ->assertJsonPath('data.items.0.id', $sk6New->id);
+            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.total', 2);
 
-        // External show / sign / revoke on pre-cutoff ID return 404
+        $extRows = collect($extList->json('data.items'))->keyBy('id');
+        $this->assertFalse($extRows[$sk6Old->id]['is_timeline_active']);
+        $this->assertSame('2026-11-20', $extRows[$sk6Old->id]['tanggal_diberlakukan']);
+        $this->assertSame([], $extRows[$sk6Old->id]['steps']);
+        $this->assertSame(0, $extRows[$sk6Old->id]['total_steps']);
+        $this->assertFalse($extRows[$sk6Old->id]['is_completed']);
+
+        $this->assertTrue($extRows[$sk6New->id]['is_timeline_active']);
+        $this->assertSame('2026-11-20', $extRows[$sk6New->id]['tanggal_diberlakukan']);
+        $this->assertCount(7, $extRows[$sk6New->id]['steps']);
+
+        // External GET show on pre-cutoff ID returns 200 with is_timeline_active=false,
+        // while POST sign / revoke remain blocked (404)
         $this->withHeader('X-API-Key', $apiKey)
             ->getJson("/api/external/sk6/{$sk6Old->id}")
-            ->assertStatus(404);
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $sk6Old->id)
+            ->assertJsonPath('data.is_timeline_active', false)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.steps', []);
         $this->withHeader('X-API-Key', $apiKey)
             ->postJson("/api/external/sk6/{$sk6Old->id}/sign", ['step_key' => 'kaprodi'])
             ->assertStatus(404);
@@ -783,31 +799,37 @@ class Sk6SignatureTest extends TestCase
             ->postJson("/api/external/sk6/{$sk6Old->id}/revoke", ['step_key' => 'kaprodi'])
             ->assertStatus(404);
 
-        // by-nim returns active record (even if old & new share NIM)
+        // by-nim returns latest record (active)
         $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/sk6/by-nim/202285290001')
             ->assertStatus(200)
-            ->assertJsonPath('data.id', $sk6New->id);
+            ->assertJsonPath('data.id', $sk6New->id)
+            ->assertJsonPath('data.is_timeline_active', true);
 
-        // NIM with only pre-cutoff record returns 404
+        // NIM with only pre-cutoff record returns 200 on GET with is_timeline_active=false,
+        // while POST sign returns 404
         $sk6New->update(['nim' => '202285290099']);
         $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/sk6/by-nim/202285290001')
-            ->assertStatus(404);
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $sk6Old->id)
+            ->assertJsonPath('data.is_timeline_active', false)
+            ->assertJsonPath('data.steps', []);
         $this->withHeader('X-API-Key', $apiKey)
             ->postJson('/api/external/sk6/by-nim/202285290001/sign', ['step_key' => 'kaprodi'])
             ->assertStatus(404);
 
-        // Resetting tanggal_diberlakukan = null makes all records visible again
+        // Resetting tanggal_diberlakukan = null marks all records is_timeline_active=true
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/sk6/integration-config', ['tanggal_diberlakukan' => null])
             ->assertStatus(200)
             ->assertJsonPath('data.tanggal_diberlakukan', null);
 
-        $this->withHeader('X-API-Key', $apiKey)
+        $extAfterReset = $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/sk6')
             ->assertStatus(200)
             ->assertJsonPath('data.total', 2);
+        $this->assertTrue(collect($extAfterReset->json('data.items'))->every(fn ($row) => $row['is_timeline_active'] === true));
     }
 
     public function test_idaroh_syuun_and_keamanan_expire_when_sk6_incomplete_and_can_resign(): void
