@@ -359,21 +359,73 @@ class Sk6SignatureController extends Controller
     }
 
     /**
-     * External API: List SK6 records with signature progress.
+     * External API: List SK6 records with signature progress (only active effective-date records).
      */
     public function externalIndex(Request $request)
     {
+        return $this->buildExternalIndexResponse($request, true);
+    }
+
+    /**
+     * External API: List ALL SK6 records (including pre-effective-date) with timeline status flags.
+     */
+    public function externalIndexAll(Request $request)
+    {
+        return $this->buildExternalIndexResponse($request, false);
+    }
+
+    /**
+     * External API: Show single SK6 by ID with full timeline (only active effective-date records).
+     */
+    public function externalShow($id)
+    {
+        return $this->buildExternalShowResponse($id, true);
+    }
+
+    /**
+     * External API: Show single SK6 by ID (including pre-effective-date) with timeline status flags.
+     */
+    public function externalShowAll($id)
+    {
+        return $this->buildExternalShowResponse($id, false);
+    }
+
+    /**
+     * External API: Show latest SK6 by student NIM (only active effective-date records).
+     */
+    public function externalShowByNim(string $nim)
+    {
+        return $this->buildExternalShowByNimResponse($nim, true);
+    }
+
+    /**
+     * External API: Show latest SK6 by student NIM (including pre-effective-date) with timeline status flags.
+     */
+    public function externalShowByNimAll(string $nim)
+    {
+        return $this->buildExternalShowByNimResponse($nim, false);
+    }
+
+    private function buildExternalIndexResponse(Request $request, bool $onlyEffective)
+    {
         $this->signatureService->expireOverdueSignatures();
+
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $onlyEffective
+            ? null
+            : $this->signatureService->getEffectiveDateFormatted($effectiveDate);
 
         $query = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])
             ->orderByDesc('id');
 
-        SignatureStepFilter::applyEffectiveDateFilter(
-            $query,
-            $this->signatureService->getEffectiveDate(),
-            'tanggal',
-            'created_at'
-        );
+        if ($onlyEffective) {
+            SignatureStepFilter::applyEffectiveDateFilter(
+                $query,
+                $effectiveDate,
+                'tanggal',
+                'created_at'
+            );
+        }
 
         if ($request->filled('nim')) {
             $query->where('nim', $request->input('nim'));
@@ -408,11 +460,11 @@ class Sk6SignatureController extends Controller
         $limit = min(max((int) $request->input('limit', 15), 1), 100);
         $paginated = $query->paginate($limit);
 
-        $rows = $paginated->getCollection()->map(function (SuratKeterangan6 $sk6) {
-            return $this->formatExternalItem($sk6, false, false);
+        $rows = $paginated->getCollection()->map(function (SuratKeterangan6 $sk6) use ($onlyEffective, $effectiveDate, $effectiveDateFormatted) {
+            return $this->formatExternalItem($sk6, false, false, !$onlyEffective, $effectiveDate, $effectiveDateFormatted);
         });
 
-        return response()->json([
+        $payload = [
             'status' => true,
             'data' => [
                 'current_page' => $paginated->currentPage(),
@@ -422,16 +474,22 @@ class Sk6SignatureController extends Controller
                 'items' => $rows,
             ],
             'message' => 'Daftar SK6 berhasil diambil',
-        ]);
+        ];
+
+        if (!$onlyEffective) {
+            $payload['integration_settings'] = [
+                'tanggal_diberlakukan' => $effectiveDate,
+                'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
+            ];
+        }
+
+        return response()->json($payload);
     }
 
-    /**
-     * External API: Show single SK6 by ID with full 5-step timeline.
-     */
-    public function externalShow($id)
+    private function buildExternalShowResponse($id, bool $onlyEffective)
     {
         $sk6 = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])->find($id);
-        if (!$sk6 || !$this->signatureService->isTimelineActive($sk6)) {
+        if (!$sk6 || ($onlyEffective && !$this->signatureService->isTimelineActive($sk6))) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data SK6 tidak ditemukan',
@@ -440,25 +498,24 @@ class Sk6SignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => $this->formatExternalItem($sk6, true),
+            'data' => $this->formatExternalItem($sk6, true, true, !$onlyEffective),
             'message' => 'Detail SK6 berhasil diambil',
         ]);
     }
 
-    /**
-     * External API: Show latest SK6 by student NIM.
-     */
-    public function externalShowByNim(string $nim)
+    private function buildExternalShowByNimResponse(string $nim, bool $onlyEffective)
     {
         $query = SuratKeterangan6::with(['prodi', 'skLulusMk', 'skAdminKeuangan', 'skTasmaKknPpl', 'skUjianKomprehensifDiniyah', 'skQismulAman'])
             ->where('nim', $nim);
 
-        SignatureStepFilter::applyEffectiveDateFilter(
-            $query,
-            $this->signatureService->getEffectiveDate(),
-            'tanggal',
-            'created_at'
-        );
+        if ($onlyEffective) {
+            SignatureStepFilter::applyEffectiveDateFilter(
+                $query,
+                $this->signatureService->getEffectiveDate(),
+                'tanggal',
+                'created_at'
+            );
+        }
 
         $sk6 = $query->orderByDesc('id')->first();
 
@@ -471,7 +528,7 @@ class Sk6SignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => $this->formatExternalItem($sk6, true),
+            'data' => $this->formatExternalItem($sk6, true, true, !$onlyEffective),
             'message' => 'Detail SK6 berhasil diambil',
         ]);
     }
@@ -694,12 +751,27 @@ class Sk6SignatureController extends Controller
         ]);
     }
 
-    private function formatExternalItem(SuratKeterangan6 $sk6, bool $withQr = false, bool $checkExpiry = true): array
-    {
-        $steps = $this->signatureService->formatTimeline($sk6, $withQr, true, $checkExpiry);
+    private function formatExternalItem(
+        SuratKeterangan6 $sk6,
+        bool $withQr = false,
+        bool $checkExpiry = true,
+        bool $withTimelineFlags = false,
+        ?string $effectiveDate = null,
+        ?string $effectiveDateFormatted = null
+    ): array {
+        $isTimelineActive = true;
+        if ($withTimelineFlags) {
+            $effectiveDate = func_num_args() >= 5 ? $effectiveDate : $this->signatureService->getEffectiveDate();
+            $effectiveDateFormatted = func_num_args() >= 6
+                ? $effectiveDateFormatted
+                : $this->signatureService->getEffectiveDateFormatted($effectiveDate);
+            $isTimelineActive = $this->signatureService->isTimelineActive($sk6, $effectiveDate);
+        }
+
+        $steps = $isTimelineActive ? $this->signatureService->formatTimeline($sk6, $withQr, true, $checkExpiry) : [];
         $signedCount = collect($steps)->where('status', 'approved')->count();
 
-        return [
+        $item = [
             'id' => $sk6->id,
             'nama_mhs' => $sk6->nama_mhs,
             'nim' => $sk6->nim,
@@ -717,8 +789,17 @@ class Sk6SignatureController extends Controller
             ],
             'signed_count' => $signedCount,
             'total_steps' => count($steps),
-            'is_completed' => $signedCount === count($steps),
+            'is_completed' => $isTimelineActive && $signedCount === count($steps),
             'steps' => $steps,
         ];
+
+        if ($withTimelineFlags) {
+            $item['record_date'] = $this->signatureService->getRecordEffectiveDate($sk6);
+            $item['is_timeline_active'] = $isTimelineActive;
+            $item['tanggal_diberlakukan'] = $effectiveDate;
+            $item['tanggal_diberlakukan_formatted'] = $effectiveDateFormatted;
+        }
+
+        return $item;
     }
 }

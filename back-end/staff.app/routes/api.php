@@ -337,6 +337,9 @@ Route::get('/sk6/verify/{token}', [\App\Http\Controllers\Api\Sk6SignatureControl
 // SK6 External Website Integration API (API Key Auth)
 Route::prefix('external/sk6')->middleware('sk6.apikey')->group(function () {
     Route::get('/', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalIndex']);
+    Route::get('/all', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalIndexAll']);
+    Route::get('/all/by-nim/{nim}', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalShowByNimAll']);
+    Route::get('/all/{id}', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalShowAll']);
     Route::get('/by-nim/{nim}', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalShowByNim']);
     Route::post('/by-nim/{nim}/sign', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalSignByNim']);
     Route::get('/{id}', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'externalShow']);
@@ -392,6 +395,9 @@ Route::get('/form-pengambilan-ijazah/verify/{token}', [\App\Http\Controllers\Api
 // Form Pengambilan Ijazah External Website Integration API (API Key Auth)
 Route::prefix('external/form-pengambilan-ijazah')->middleware('pengambilan_ijazah.apikey')->group(function () {
     Route::get('/', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalIndex']);
+    Route::get('/all', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalIndexAll']);
+    Route::get('/all/by-nim/{nim}', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalShowByNimAll']);
+    Route::get('/all/{id}', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalShowAll']);
     Route::get('/by-nim/{nim}', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalShowByNim']);
     Route::post('/by-nim/{nim}/sign', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalSignByNim']);
     Route::get('/{id}', [\App\Http\Controllers\Api\PengambilanIjazahSignatureController::class, 'externalShow']);

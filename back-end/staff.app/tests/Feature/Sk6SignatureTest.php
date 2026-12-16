@@ -789,11 +789,44 @@ class Sk6SignatureTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.id', $sk6New->id);
 
-        // NIM with only pre-cutoff record returns 404
+        // External /all list exposes ALL records (including pre-cutoff) with is_timeline_active flag
+        $extAllList = $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6/all');
+        $extAllList->assertStatus(200)
+            ->assertJsonPath('integration_settings.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.total', 2);
+
+        $extAllRows = collect($extAllList->json('data.items'))->keyBy('id');
+        $this->assertFalse($extAllRows[$sk6Old->id]['is_timeline_active']);
+        $this->assertSame('2026-11-20', $extAllRows[$sk6Old->id]['tanggal_diberlakukan']);
+        $this->assertSame([], $extAllRows[$sk6Old->id]['steps']);
+        $this->assertSame(0, $extAllRows[$sk6Old->id]['total_steps']);
+        $this->assertFalse($extAllRows[$sk6Old->id]['is_completed']);
+
+        $this->assertTrue($extAllRows[$sk6New->id]['is_timeline_active']);
+        $this->assertSame('2026-11-20', $extAllRows[$sk6New->id]['tanggal_diberlakukan']);
+        $this->assertCount(7, $extAllRows[$sk6New->id]['steps']);
+
+        // External /all/{id} returns pre-cutoff record with is_timeline_active=false
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson("/api/external/sk6/all/{$sk6Old->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $sk6Old->id)
+            ->assertJsonPath('data.is_timeline_active', false)
+            ->assertJsonPath('data.tanggal_diberlakukan', '2026-11-20')
+            ->assertJsonPath('data.steps', []);
+
+        // NIM with only pre-cutoff record returns 404 on /by-nim, but 200 with flag on /all/by-nim
         $sk6New->update(['nim' => '202285290099']);
         $this->withHeader('X-API-Key', $apiKey)
             ->getJson('/api/external/sk6/by-nim/202285290001')
             ->assertStatus(404);
+        $this->withHeader('X-API-Key', $apiKey)
+            ->getJson('/api/external/sk6/all/by-nim/202285290001')
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $sk6Old->id)
+            ->assertJsonPath('data.is_timeline_active', false)
+            ->assertJsonPath('data.steps', []);
         $this->withHeader('X-API-Key', $apiKey)
             ->postJson('/api/external/sk6/by-nim/202285290001/sign', ['step_key' => 'kaprodi'])
             ->assertStatus(404);

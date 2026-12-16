@@ -104,6 +104,14 @@ Contoh Response `200 OK`:
 
 Mengembalikan data SK 6 lengkap dengan 6 step timeline beserta `qr_data_uri` untuk step yang sudah berstatus `approved`.
 
+### B2. Endpoint `/all` (Semua Data + Flag `is_timeline_active`)
+Jika website eksternal membutuhkan **seluruh data** (termasuk data sebelum `tanggal_diberlakukan`) dengan flag status timeline:
+- `GET /all`
+- `GET /all/{id}`
+- `GET /all/by-nim/{nim}`
+
+Setiap item menyertakan field tambahan: `is_timeline_active` (`true`/`false`), `record_date`, `tanggal_diberlakukan`, dan `tanggal_diberlakukan_formatted` (serta `integration_settings` di response `GET /all`). Jika `is_timeline_active: false`, maka `steps: []`, `signed_count: 0`, `total_steps: 0`, `is_completed: false`, dan `POST /sign` / `POST /revoke` tetap ditolak (`404`).
+
 ### C. Konfirmasi / Centang TTD QR
 - `POST /{id}/sign`
 - `POST /by-nim/{nim}/sign`

@@ -378,17 +378,69 @@ class PengambilanIjazahSignatureController extends Controller
     }
 
     /**
-     * External API: List Form Pengambilan Ijazah records with signature progress.
+     * External API: List Form Pengambilan Ijazah records with signature progress (only active effective-date records).
      */
     public function externalIndex(Request $request)
     {
+        return $this->buildExternalIndexResponse($request, true);
+    }
+
+    /**
+     * External API: List ALL Form Pengambilan Ijazah records (including pre-effective-date) with timeline status flags.
+     */
+    public function externalIndexAll(Request $request)
+    {
+        return $this->buildExternalIndexResponse($request, false);
+    }
+
+    /**
+     * External API: Show single record by ID with full timeline (only active effective-date records).
+     */
+    public function externalShow($id)
+    {
+        return $this->buildExternalShowResponse($id, true);
+    }
+
+    /**
+     * External API: Show single record by ID (including pre-effective-date) with timeline status flags.
+     */
+    public function externalShowAll($id)
+    {
+        return $this->buildExternalShowResponse($id, false);
+    }
+
+    /**
+     * External API: Show latest record by student NIM (only active effective-date records).
+     */
+    public function externalShowByNim(string $nim)
+    {
+        return $this->buildExternalShowByNimResponse($nim, true);
+    }
+
+    /**
+     * External API: Show latest record by student NIM (including pre-effective-date) with timeline status flags.
+     */
+    public function externalShowByNimAll(string $nim)
+    {
+        return $this->buildExternalShowByNimResponse($nim, false);
+    }
+
+    private function buildExternalIndexResponse(Request $request, bool $onlyEffective)
+    {
+        $effectiveDate = $this->signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $onlyEffective
+            ? null
+            : $this->signatureService->getEffectiveDateFormatted($effectiveDate);
+
         $query = FormPengambilanIjazah::orderByDesc('id');
 
-        SignatureStepFilter::applyEffectiveDateFilter(
-            $query,
-            $this->signatureService->getEffectiveDate(),
-            'created_at'
-        );
+        if ($onlyEffective) {
+            SignatureStepFilter::applyEffectiveDateFilter(
+                $query,
+                $effectiveDate,
+                'created_at'
+            );
+        }
 
         if ($request->filled('nim')) {
             $query->where('nim', $request->input('nim'));
@@ -422,11 +474,11 @@ class PengambilanIjazahSignatureController extends Controller
         $limit = min(max((int) $request->input('limit', 15), 1), 100);
         $paginated = $query->paginate($limit);
 
-        $rows = $paginated->getCollection()->map(function (FormPengambilanIjazah $form) {
-            return $this->formatExternalItem($form);
+        $rows = $paginated->getCollection()->map(function (FormPengambilanIjazah $form) use ($onlyEffective, $effectiveDate, $effectiveDateFormatted) {
+            return $this->formatExternalItem($form, false, !$onlyEffective, $effectiveDate, $effectiveDateFormatted);
         });
 
-        return response()->json([
+        $payload = [
             'status' => true,
             'data' => [
                 'current_page' => $paginated->currentPage(),
@@ -436,16 +488,22 @@ class PengambilanIjazahSignatureController extends Controller
                 'items' => $rows,
             ],
             'message' => 'Daftar Form Pengambilan Ijazah berhasil diambil',
-        ]);
+        ];
+
+        if (!$onlyEffective) {
+            $payload['integration_settings'] = [
+                'tanggal_diberlakukan' => $effectiveDate,
+                'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
+            ];
+        }
+
+        return response()->json($payload);
     }
 
-    /**
-     * External API: Show single record by ID with full 4-step timeline.
-     */
-    public function externalShow($id)
+    private function buildExternalShowResponse($id, bool $onlyEffective)
     {
         $form = FormPengambilanIjazah::find($id);
-        if (!$form || !$this->signatureService->isTimelineActive($form)) {
+        if (!$form || ($onlyEffective && !$this->signatureService->isTimelineActive($form))) {
             return response()->json([
                 'status' => false,
                 'message' => 'Data Form Pengambilan Ijazah tidak ditemukan',
@@ -454,22 +512,21 @@ class PengambilanIjazahSignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => $this->formatExternalItem($form, true),
+            'data' => $this->formatExternalItem($form, true, !$onlyEffective),
             'message' => 'Detail Form Pengambilan Ijazah berhasil diambil',
         ]);
     }
 
-    /**
-     * External API: Show latest record by student NIM.
-     */
-    public function externalShowByNim(string $nim)
+    private function buildExternalShowByNimResponse(string $nim, bool $onlyEffective)
     {
         $query = FormPengambilanIjazah::where('nim', $nim);
-        SignatureStepFilter::applyEffectiveDateFilter(
-            $query,
-            $this->signatureService->getEffectiveDate(),
-            'created_at'
-        );
+        if ($onlyEffective) {
+            SignatureStepFilter::applyEffectiveDateFilter(
+                $query,
+                $this->signatureService->getEffectiveDate(),
+                'created_at'
+            );
+        }
         $form = $query->orderByDesc('id')->first();
 
         if (!$form) {
@@ -481,7 +538,7 @@ class PengambilanIjazahSignatureController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => $this->formatExternalItem($form, true),
+            'data' => $this->formatExternalItem($form, true, !$onlyEffective),
             'message' => 'Detail Form Pengambilan Ijazah berhasil diambil',
         ]);
     }
@@ -675,12 +732,26 @@ class PengambilanIjazahSignatureController extends Controller
         ]);
     }
 
-    private function formatExternalItem(FormPengambilanIjazah $form, bool $withQr = false): array
-    {
-        $steps = $this->signatureService->formatTimeline($form, $withQr);
+    private function formatExternalItem(
+        FormPengambilanIjazah $form,
+        bool $withQr = false,
+        bool $withTimelineFlags = false,
+        ?string $effectiveDate = null,
+        ?string $effectiveDateFormatted = null
+    ): array {
+        $isTimelineActive = true;
+        if ($withTimelineFlags) {
+            $effectiveDate = func_num_args() >= 4 ? $effectiveDate : $this->signatureService->getEffectiveDate();
+            $effectiveDateFormatted = func_num_args() >= 5
+                ? $effectiveDateFormatted
+                : $this->signatureService->getEffectiveDateFormatted($effectiveDate);
+            $isTimelineActive = $this->signatureService->isTimelineActive($form, $effectiveDate);
+        }
+
+        $steps = $isTimelineActive ? $this->signatureService->formatTimeline($form, $withQr) : [];
         $signedCount = collect($steps)->where('status', 'approved')->count();
 
-        return [
+        $item = [
             'id' => $form->id,
             'nama_mhs' => $form->nama_mhs,
             'nim' => $form->nim,
@@ -693,8 +764,17 @@ class PengambilanIjazahSignatureController extends Controller
             'signed_drive_link' => $form->signed_drive_link,
             'signed_count' => $signedCount,
             'total_steps' => count($steps),
-            'is_completed' => $signedCount === count($steps),
+            'is_completed' => $isTimelineActive && $signedCount === count($steps),
             'steps' => $steps,
         ];
+
+        if ($withTimelineFlags) {
+            $item['record_date'] = $this->signatureService->getRecordEffectiveDate($form);
+            $item['is_timeline_active'] = $isTimelineActive;
+            $item['tanggal_diberlakukan'] = $effectiveDate;
+            $item['tanggal_diberlakukan_formatted'] = $effectiveDateFormatted;
+        }
+
+        return $item;
     }
 }
