@@ -380,9 +380,8 @@ class SuratKeteranganPplController extends Controller
                 ->first();
 
             $skp->prodi_id = $validate['prodi_id'] ?? $skp->prodi_id;
-            $skp->tanda_tangan_id = !empty($validate['tanda_tangan_id'])
-                ? $validate['tanda_tangan_id']
-                : ($settingTasma?->tanda_tangan_id ?? $skp->tanda_tangan_id);
+            $skp->tanda_tangan_id = $settingTasma?->tanda_tangan_id
+                ?? (!empty($validate['tanda_tangan_id']) ? $validate['tanda_tangan_id'] : $skp->tanda_tangan_id);
             $skp->nama_lengkap = $validate['nama_mhs'];
             $skp->tempat_lahir = $validate['tempat_lahir'];
             $skp->tanggal_lahir = $validate['tanggal_lahir'];
@@ -396,9 +395,9 @@ class SuratKeteranganPplController extends Controller
             
             $signer = \App\Services\SuratService::resolveSigner('SKP', [
                 'prodi_id' => $validate['prodi_id'] ?? $skp->prodi_id ?? null,
-                'tanda_tangan_id' => !empty($validate['tanda_tangan_id']) ? $validate['tanda_tangan_id'] : ($settingTasma?->tanda_tangan_id ?? null),
-                'ketua' => $validate['ketua'] ?? ($settingTasma?->tandaTangan?->nama ?? null),
-                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? ($settingTasma?->nidn ?? null)),
+                'tanda_tangan_id' => $settingTasma?->tanda_tangan_id ?? ($validate['tanda_tangan_id'] ?? null),
+                'ketua' => $settingTasma?->tandaTangan?->nama ?? ($validate['ketua'] ?? null),
+                'nidn' => $settingTasma?->nidn ?? ($validate['nidn'] ?? ($validate['nidn_kepala'] ?? null)),
             ]);
             $skp->ketua = $signer['ketua'] ?? $skp->ketua;
             $skp->nidn = $signer['nidn'] ?? $skp->nidn;
