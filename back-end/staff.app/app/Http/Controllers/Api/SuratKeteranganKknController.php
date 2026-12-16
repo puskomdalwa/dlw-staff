@@ -371,9 +371,14 @@ class SuratKeteranganKknController extends Controller
             $noSurat = \App\Services\SuratService::NoSuratKeteranganTasmaKknPpl($validate['no_surat']);
             $skk->nomor_surat = $noSurat;
 
+            $settingTasma = \App\Models\SettingJabatan::with('tandaTangan')
+                ->where('kunci_jabatan', 'ketua_tasma')
+                ->first();
+
             $skk->prodi_id = $validate['prodi_id'] ?? $skk->prodi_id;
-            $skk->ketua = $validate['ketua'] ?? null;
-            $skk->tanda_tangan_id = $validate['tanda_tangan_id'] ?? null;
+            $skk->tanda_tangan_id = !empty($validate['tanda_tangan_id'])
+                ? $validate['tanda_tangan_id']
+                : ($settingTasma?->tanda_tangan_id ?? $skk->tanda_tangan_id);
             $skk->nama_lengkap = $validate['nama_mhs'];
             $skk->tempat_lahir = $validate['tempat_lahir'];
             $skk->tanggal_lahir = $validate['tanggal_lahir'];
@@ -388,12 +393,12 @@ class SuratKeteranganKknController extends Controller
             
             $signer = \App\Services\SuratService::resolveSigner('SKK', [
                 'prodi_id' => $validate['prodi_id'] ?? $skk->prodi_id ?? null,
-                'tanda_tangan_id' => $validate['tanda_tangan_id'] ?? $skk->tanda_tangan_id ?? null,
-                'ketua' => $validate['ketua'] ?? $skk->ketua ?? null,
-                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? $skk->nidn ?? null),
+                'tanda_tangan_id' => !empty($validate['tanda_tangan_id']) ? $validate['tanda_tangan_id'] : ($settingTasma?->tanda_tangan_id ?? null),
+                'ketua' => $validate['ketua'] ?? ($settingTasma?->tandaTangan?->nama ?? null),
+                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? ($settingTasma?->nidn ?? null)),
             ]);
-            $skk->ketua = $signer['ketua'];
-            $skk->nidn = $signer['nidn'];
+            $skk->ketua = $signer['ketua'] ?? $skk->ketua;
+            $skk->nidn = $signer['nidn'] ?? $skk->nidn;
             $skk->save();
 
             // Delete old file from Google Drive if exists

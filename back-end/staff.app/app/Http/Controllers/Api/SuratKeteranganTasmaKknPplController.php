@@ -327,14 +327,14 @@ class SuratKeteranganTasmaKknPplController extends Controller
             $noSurat = \App\Services\SuratService::formatNomorSurat('STTKP', $validate['no_surat'], $validate['tanggal'], $validate['prodi_id'] ?? null);
             $sktkp->nomor_surat = $noSurat;
 
+            $settingTasma = \App\Models\SettingJabatan::with('tandaTangan')
+                ->where('kunci_jabatan', 'ketua_tasma')
+                ->first();
+
             $sktkp->prodi_id = $validate['prodi_id'] ?? $sktkp->prodi_id;
-            if (array_key_exists('tanda_tangan_id', $validate)) {
-                $sktkp->tanda_tangan_id = $validate['tanda_tangan_id'];
-                if (!empty($validate['tanda_tangan_id'])) {
-                    $tandaTangan = TandaTangan::find($validate['tanda_tangan_id']);
-                    $sktkp->ketua = $tandaTangan?->nama;
-                }
-            }
+            $sktkp->tanda_tangan_id = !empty($validate['tanda_tangan_id'])
+                ? $validate['tanda_tangan_id']
+                : ($settingTasma?->tanda_tangan_id ?? $sktkp->tanda_tangan_id);
             $sktkp->nama_lengkap = $validate['nama_mhs'];
             $sktkp->tempat_lahir = $validate['tempat_lahir'];
             $sktkp->tanggal_lahir = $validate['tanggal_lahir'];
@@ -360,12 +360,12 @@ class SuratKeteranganTasmaKknPplController extends Controller
             
             $signer = \App\Services\SuratService::resolveSigner('STTKP', [
                 'prodi_id' => $validate['prodi_id'] ?? $sktkp->prodi_id ?? null,
-                'tanda_tangan_id' => $validate['tanda_tangan_id'] ?? $sktkp->tanda_tangan_id ?? null,
-                'ketua' => $validate['ketua'] ?? $sktkp->ketua ?? null,
-                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? $sktkp->nidn ?? null),
+                'tanda_tangan_id' => !empty($validate['tanda_tangan_id']) ? $validate['tanda_tangan_id'] : ($settingTasma?->tanda_tangan_id ?? null),
+                'ketua' => $validate['ketua'] ?? ($settingTasma?->tandaTangan?->nama ?? null),
+                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? ($settingTasma?->nidn ?? null)),
             ]);
-            $sktkp->ketua = $signer['ketua'];
-            $sktkp->nidn = $signer['nidn'];
+            $sktkp->ketua = $signer['ketua'] ?? $sktkp->ketua;
+            $sktkp->nidn = $signer['nidn'] ?? $sktkp->nidn;
             $sktkp->save();
 
             // Re-fetch record with joins to build the new PDF
