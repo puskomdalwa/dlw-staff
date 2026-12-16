@@ -482,7 +482,14 @@ class SuratKeteranganTasmaKknPplController extends Controller
         if (isset($data->petanda_tangan) && in_array($data->petanda_tangan, ['ya'])) {
             if ($settingTasma && $settingTasma->tandaTangan) {
                 if ($settingTasma->tandaTangan->gambar) {
-                    $tddBase64 = \App\Services\SuratService::getBase64Image(base_path('../public_html/' . $settingTasma->tandaTangan->gambar));
+                    if (str_starts_with($settingTasma->tandaTangan->gambar, 'data:image')) {
+                        $tddBase64 = $settingTasma->tandaTangan->gambar;
+                    } else {
+                        $tddPath = base_path('../public_html/' . $settingTasma->tandaTangan->gambar);
+                        if (file_exists($tddPath)) {
+                            $tddBase64 = \App\Services\SuratService::getBase64Image($tddPath);
+                        }
+                    }
                 } elseif ($settingTasma->tandaTangan->tdd) {
                     $tddBase64 = $settingTasma->tandaTangan->tdd;
                 }

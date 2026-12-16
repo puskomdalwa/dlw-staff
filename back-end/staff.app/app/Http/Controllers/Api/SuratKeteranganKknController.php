@@ -175,7 +175,7 @@ class SuratKeteranganKknController extends Controller
             $data = SuratKeteranganKkn::leftJoin('prodi', 'prodi.id', '=', 'surat_keterangan_kkn.prodi_id')
                 ->leftJoin('fakultas_prodi', 'fakultas_prodi.prodi_id', '=', 'prodi.id')
                 ->leftJoin('fakultas', 'fakultas.id', '=', 'fakultas_prodi.fakultas_id')
-                ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'prodi.tanda_tangan_id')
+                ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'surat_keterangan_kkn.tanda_tangan_id')
                 ->select(
                     'fakultas.nama as fakultas',
                     'surat_keterangan_kkn.*',
@@ -418,7 +418,7 @@ class SuratKeteranganKknController extends Controller
             $data = SuratKeteranganKkn::leftJoin('prodi', 'prodi.id', '=', 'surat_keterangan_kkn.prodi_id')
                 ->leftJoin('fakultas_prodi', 'fakultas_prodi.prodi_id', '=', 'prodi.id')
                 ->leftJoin('fakultas', 'fakultas.id', '=', 'fakultas_prodi.fakultas_id')
-                ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'prodi.tanda_tangan_id')
+                ->leftJoin('tanda_tangan', 'tanda_tangan.id', '=', 'surat_keterangan_kkn.tanda_tangan_id')
                 ->select(
                     'fakultas.nama as fakultas',
                     'surat_keterangan_kkn.*',

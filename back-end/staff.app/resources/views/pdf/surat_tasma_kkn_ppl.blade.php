@@ -194,16 +194,16 @@
                 <!-- AREA TTD (OVERLAY AMAN) -->
                 <table width="100%" cellpadding="0" cellspacing="0" style="margin-top: -20px; margin-bottom: -25px;">
                     <tr>
-                        <td style="
-            height:115px;
-            text-align:center;
-            vertical-align:middle;
-            /* background-image: url('{{ $stempel }}'); */
-            background-repeat: no-repeat;
-            background-position: 20% 50%;
-            background-size: 110px 110px;
-        ">
-                            <!-- <img src="{{ $ttd }}" style="width: 145px;"> -->
+                        <td style="height:115px; text-align:center; vertical-align:middle; padding:0;">
+                            <div style="position: relative; width: 100%; height: 115px;">
+                                @if(!empty($stempel))
+                                <img src="{{ $stempel }}" style="position: absolute; left: -10px; top: 2px; width: 110px; height: 110px; z-index: 2;">
+                                @endif
+
+                                @if(!empty($ttd))
+                                <img src="{{ $ttd }}" style="position: absolute; left: 0px; top: 10px; width: 200px; z-index: 1;">
+                                @endif
+                            </div>
                         </td>
                     </tr>
                 </table>
