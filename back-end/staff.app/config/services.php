@@ -39,4 +39,9 @@ return [
         'url' => env('SIAKAD_API_URL', env('SIAKAD_URL', env('SIMKEU_URL'))),
     ],
 
+    'siakad_komprehensif' => [
+        'url' => env('SIAKAD_KOMPREHENSIF_URL', 'https://siakad.uiidalwa.web.id/api/komprehensif'),
+        'api_key' => env('SIAKAD_KOMPREHENSIF_API_KEY', 'kompre_siakad_9f4b8c2a7e1d6053b9a4e8c1f2d705a3c6b8e912'),
+    ],
+
 ];

@@ -11,6 +11,10 @@ class SuratKeteranganUjianKomprehensifDiniyah extends Model
 
     protected $guarded = [];
 
+    protected $casts = [
+        'komprehensif_synced_at' => 'datetime',
+    ];
+
     public function prodi(): BelongsTo
     {
         return $this->belongsTo(Prodi::class, 'prodi_id');

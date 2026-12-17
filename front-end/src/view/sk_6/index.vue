@@ -1,6 +1,6 @@
 <script lang="ts">
 import Swal from "sweetalert2";
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { defineComponent } from "vue";
 import type { ServerOptions } from "vue3-easy-data-table";
 import { apiDelete, apiGet, apiPost } from "@/services/api/request";
@@ -108,6 +108,61 @@ export default defineComponent({
     const signerDefaults = ref<any[]>([]);
     const applyDefaultsToExisting = ref(true);
     const applyDefaultsScope = ref<"all" | "pending">("all");
+
+    // Sinkronisasi Komprehensif Modal State
+    const showKomprehensifModal = ref(false);
+    const komprehensifLoading = ref(false);
+    const komprehensifSyncing = ref(false);
+    const komprehensifCandidates = ref<any[]>([]);
+    const komprehensifSearch = ref("");
+    const komprehensifEffectiveDateFormatted = ref<string | null>(null);
+    const komprehensifHasColumns = ref(true);
+    const selectedKomprehensifIds = ref<number[]>([]);
+    const komprehensifRowStatus = ref<
+      Record<
+        number,
+        {
+          state: "idle" | "pending" | "processing" | "success" | "error";
+          message?: string;
+          display?: string;
+        }
+      >
+    >({});
+    const komprehensifProgress = ref({
+      total: 0,
+      completed: 0,
+      success: 0,
+      failed: 0,
+      currentLabel: "",
+    });
+
+    const filteredKomprehensifCandidates = computed(() => {
+      const q = komprehensifSearch.value.trim().toLowerCase();
+      if (!q) return komprehensifCandidates.value;
+      return komprehensifCandidates.value.filter(
+        (item: any) =>
+          String(item.nama_lengkap || "").toLowerCase().includes(q) ||
+          String(item.nim || "").toLowerCase().includes(q) ||
+          String(item.prodi_nama || "").toLowerCase().includes(q)
+      );
+    });
+
+    const isAllKomprehensifSelected = computed(() => {
+      const visible = filteredKomprehensifCandidates.value;
+      if (!visible.length) return false;
+      return visible.every((item: any) =>
+        selectedKomprehensifIds.value.includes(item.id)
+      );
+    });
+
+    const komprehensifProgressPercent = computed(() => {
+      if (!komprehensifProgress.value.total) return 0;
+      return Math.round(
+        (komprehensifProgress.value.completed /
+          komprehensifProgress.value.total) *
+          100
+      );
+    });
 
     async function getProdi() {
       try {
@@ -526,6 +581,186 @@ export default defineComponent({
       }
     }
 
+    async function openKomprehensifSyncModal() {
+      showKomprehensifModal.value = true;
+      komprehensifLoading.value = true;
+      komprehensifSearch.value = "";
+      selectedKomprehensifIds.value = [];
+      komprehensifRowStatus.value = {};
+      komprehensifProgress.value = {
+        total: 0,
+        completed: 0,
+        success: 0,
+        failed: 0,
+        currentLabel: "",
+      };
+
+      try {
+        const params: Record<string, any> = {};
+        if (prodiFilter.value) {
+          params.prodi_id = prodiFilter.value;
+        }
+        const res = await apiGet("/sk6/komprehensif/candidates", params);
+        if (res.success && res.data?.status) {
+          komprehensifCandidates.value = Array.isArray(res.data.data)
+            ? res.data.data
+            : [];
+          komprehensifEffectiveDateFormatted.value =
+            res.data?.meta?.tanggal_diberlakukan_formatted || null;
+          komprehensifHasColumns.value =
+            res.data?.meta?.has_komprehensif_columns !== false;
+        } else {
+          toast.error(
+            res.data?.message || "Gagal memuat data kandidat sinkronisasi komprehensif"
+          );
+        }
+      } catch (e) {
+        toast.error("Terjadi kesalahan saat memuat data sinkronisasi komprehensif");
+      } finally {
+        komprehensifLoading.value = false;
+      }
+    }
+
+    function closeKomprehensifModal() {
+      if (komprehensifSyncing.value) return;
+      showKomprehensifModal.value = false;
+    }
+
+    function toggleSelectAllKomprehensif() {
+      if (komprehensifSyncing.value) return;
+      const visibleIds = filteredKomprehensifCandidates.value.map(
+        (item: any) => item.id
+      );
+      if (isAllKomprehensifSelected.value) {
+        selectedKomprehensifIds.value = selectedKomprehensifIds.value.filter(
+          (id: number) => !visibleIds.includes(id)
+        );
+      } else {
+        const merged = new Set([
+          ...selectedKomprehensifIds.value,
+          ...visibleIds,
+        ]);
+        selectedKomprehensifIds.value = Array.from(merged);
+      }
+    }
+
+    function toggleKomprehensifItem(id: number) {
+      if (komprehensifSyncing.value) return;
+      if (selectedKomprehensifIds.value.includes(id)) {
+        selectedKomprehensifIds.value = selectedKomprehensifIds.value.filter(
+          (itemId: number) => itemId !== id
+        );
+      } else {
+        selectedKomprehensifIds.value = [...selectedKomprehensifIds.value, id];
+      }
+    }
+
+    async function startKomprehensifSync(syncAll = false) {
+      if (komprehensifSyncing.value) return;
+
+      if (syncAll) {
+        selectedKomprehensifIds.value = komprehensifCandidates.value.map(
+          (item: any) => item.id
+        );
+      }
+
+      const targets = syncAll
+        ? komprehensifCandidates.value
+        : komprehensifCandidates.value.filter((item: any) =>
+            selectedKomprehensifIds.value.includes(item.id)
+          );
+
+      if (!targets.length) {
+        toast.warning("Pilih minimal 1 data yang akan disinkronkan.");
+        return;
+      }
+
+      komprehensifSyncing.value = true;
+      komprehensifProgress.value = {
+        total: targets.length,
+        completed: 0,
+        success: 0,
+        failed: 0,
+        currentLabel: "",
+      };
+
+      const nextStatuses: Record<number, any> = { ...komprehensifRowStatus.value };
+      for (const item of targets) {
+        nextStatuses[item.id] = { state: "pending" };
+      }
+      komprehensifRowStatus.value = nextStatuses;
+
+      try {
+        for (const item of targets) {
+          komprehensifProgress.value.currentLabel = `${item.nama_lengkap} (${item.nim})`;
+          komprehensifRowStatus.value = {
+            ...komprehensifRowStatus.value,
+            [item.id]: { state: "processing" },
+          };
+
+          const res = await apiPost(`/sk6/${item.id}/sync-komprehensif`, {});
+          if (res.success && res.data?.status) {
+            const updated = res.data.data || {};
+            item.komprehensif_display =
+              updated.komprehensif_display ?? item.komprehensif_display;
+            item.komprehensif_synced_at_formatted =
+              updated.komprehensif_synced_at_formatted ??
+              item.komprehensif_synced_at_formatted;
+            item.drive_link = updated.drive_link ?? null;
+            item.signed_drive_link = updated.signed_drive_link ?? null;
+
+            komprehensifRowStatus.value = {
+              ...komprehensifRowStatus.value,
+              [item.id]: {
+                state: "success",
+                display: updated.komprehensif_display,
+                message: "Berhasil, proses upload Drive",
+              },
+            };
+            komprehensifProgress.value.success++;
+          } else {
+            const errMsg =
+              res.data?.message ||
+              (res as any).error?.response?.data?.message ||
+              (typeof (res as any).error === "string"
+                ? (res as any).error
+                : "") ||
+              "Gagal sinkronisasi";
+
+            komprehensifRowStatus.value = {
+              ...komprehensifRowStatus.value,
+              [item.id]: {
+                state: "error",
+                message: errMsg,
+              },
+            };
+            komprehensifProgress.value.failed++;
+          }
+
+          komprehensifProgress.value.completed++;
+        }
+
+        await getData();
+
+        if (komprehensifProgress.value.failed === 0) {
+          toast.success(
+            `Sinkronisasi selesai (${komprehensifProgress.value.success} surat berhasil diregenerate & masuk antrean Drive).`
+          );
+        } else if (komprehensifProgress.value.success > 0) {
+          toast.warning(
+            `Sinkronisasi selesai: ${komprehensifProgress.value.success} berhasil, ${komprehensifProgress.value.failed} gagal.`
+          );
+        } else {
+          toast.error(
+            `Sinkronisasi gagal untuk ${komprehensifProgress.value.failed} data.`
+          );
+        }
+      } finally {
+        komprehensifSyncing.value = false;
+        komprehensifProgress.value.currentLabel = "";
+      }
+    }
+
     watch([searchValue, prodiFilter], () => {
       getData();
     });
@@ -624,6 +859,24 @@ export default defineComponent({
       applyDefaultsScope,
       openSignerDefaultsModal,
       saveSignerDefaults,
+      showKomprehensifModal,
+      komprehensifLoading,
+      komprehensifSyncing,
+      komprehensifCandidates,
+      komprehensifSearch,
+      komprehensifEffectiveDateFormatted,
+      komprehensifHasColumns,
+      selectedKomprehensifIds,
+      komprehensifRowStatus,
+      komprehensifProgress,
+      filteredKomprehensifCandidates,
+      isAllKomprehensifSelected,
+      komprehensifProgressPercent,
+      openKomprehensifSyncModal,
+      closeKomprehensifModal,
+      toggleSelectAllKomprehensif,
+      toggleKomprehensifItem,
+      startKomprehensifSync,
     };
   },
 });
@@ -651,41 +904,43 @@ export default defineComponent({
 
     <SimpleCardComponent>
       <template #showheader>
-        <div class="row g-2 align-items-center w-100 m-0">
-          <div class="col-12 col-md-auto">
-            <button
-              class="btn btn-primary btn-wave shadow-sm w-100"
-              @click="goAdd"
+        <div
+          class="d-flex align-items-center gap-2 w-100 flex-nowrap overflow-x-auto pb-1"
+        >
+          <button
+            class="btn btn-primary btn-sm btn-wave shadow-sm text-nowrap flex-shrink-0"
+            @click="goAdd"
+          >
+            <i class="ri-add-line align-middle me-1"></i> Tambah Data
+          </button>
+          <button
+            class="btn btn-info-light btn-sm btn-wave shadow-sm text-nowrap flex-shrink-0"
+            @click="openApiDocsModal"
+          >
+            <i class="ri-key-2-line align-middle me-1"></i> API &amp; Integrasi TTD
+            <span
+              v-if="effectiveDateBanner.tanggal_diberlakukan_formatted"
+              class="badge bg-info text-white ms-1"
             >
-              <i class="ri-add-line align-middle me-1"></i> Tambah Data
-            </button>
-          </div>
-          <div class="col-12 col-md-auto">
-            <button
-              class="btn btn-info-light btn-wave shadow-sm w-100"
-              @click="openApiDocsModal"
-            >
-              <i class="ri-key-2-line align-middle me-1"></i> API &amp; Integrasi TTD
-              <span
-                v-if="effectiveDateBanner.tanggal_diberlakukan_formatted"
-                class="badge bg-info text-white ms-1"
-              >
-                Mulai: {{ effectiveDateBanner.tanggal_diberlakukan_formatted }}
-              </span>
-            </button>
-          </div>
-          <div class="col-12 col-md-auto">
-            <button
-              class="btn btn-warning-light btn-wave shadow-sm w-100"
-              @click="openSignerDefaultsModal"
-            >
-              <i class="ri-user-settings-line align-middle me-1"></i> Default Penandatangan
-            </button>
-          </div>
-          <div class="col-12 col-md-auto ms-auto">
+              Mulai: {{ effectiveDateBanner.tanggal_diberlakukan_formatted }}
+            </span>
+          </button>
+          <button
+            class="btn btn-warning-light btn-sm btn-wave shadow-sm text-nowrap flex-shrink-0"
+            @click="openSignerDefaultsModal"
+          >
+            <i class="ri-user-settings-line align-middle me-1"></i> Default Penandatangan
+          </button>
+          <button
+            class="btn btn-success-light btn-sm btn-wave shadow-sm text-nowrap flex-shrink-0"
+            @click="openKomprehensifSyncModal"
+          >
+            <i class="ri-refresh-line align-middle me-1"></i> Sinkronisasi Komprehensif
+          </button>
+          <div class="ms-auto flex-shrink-0">
             <select
               class="form-select form-select-sm"
-              style="min-width: 200px"
+              style="min-width: 170px; max-width: 220px"
               v-model="prodiFilter"
             >
               <option value="">Semua Prodi Unit</option>
@@ -1688,6 +1943,301 @@ export default defineComponent({
               </button>
             </div>
         </form>
+      </div>
+    </div>
+
+    <!-- MODAL SINKRONISASI KOMPREHENSIF -->
+    <div
+      v-if="showKomprehensifModal"
+      class="modal fade show d-block"
+      tabindex="-1"
+      style="background: rgba(0, 0, 0, 0.5); overflow-y: auto"
+    >
+      <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div
+          class="modal-content"
+          style="max-height: calc(100vh - 3.5rem)"
+        >
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title fw-semibold mb-0">
+                Sinkronisasi Nilai Komprehensif — SK 6
+              </h5>
+              <small class="text-muted">
+                Menampilkan data mulai diberlakukan TTD:
+                <strong>
+                  {{
+                    komprehensifEffectiveDateFormatted ||
+                    "Semua Data Aktif"
+                  }}
+                </strong>
+                • Nilai diambil dari SIAKAD (<code>khs_sinkronisasi</code>), lalu surat diregenerate &amp; diupload ulang ke Google Drive.
+              </small>
+            </div>
+            <button
+              type="button"
+              class="btn-close"
+              :disabled="komprehensifSyncing"
+              @click="closeKomprehensifModal"
+            ></button>
+          </div>
+
+          <div class="modal-body" style="overflow-y: auto">
+            <div v-if="komprehensifLoading" class="text-center py-5">
+              <div class="spinner-border text-primary" role="status"></div>
+              <p class="text-muted mt-2 mb-0">
+                Memuat daftar data SK 6 yang diberlakukan TTD...
+              </p>
+            </div>
+
+            <template v-else>
+              <div
+                v-if="!komprehensifHasColumns"
+                class="alert alert-warning py-2 px-3 fs-12 mb-3"
+              >
+                Kolom database nilai komprehensif belum tersedia. Jalankan migrasi backend:
+                <code>php artisan migrate --path=database/migrations/update-sk6-komprehensif</code>
+              </div>
+
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <div class="input-group input-group-sm" style="max-width: 280px">
+                  <span class="input-group-text">
+                    <i class="ri-search-line"></i>
+                  </span>
+                  <input
+                    type="text"
+                    class="form-control"
+                    v-model="komprehensifSearch"
+                    :disabled="komprehensifSyncing"
+                    placeholder="Cari Nama / NIM..."
+                  />
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <span class="badge bg-light text-dark border">
+                    Total: {{ komprehensifCandidates.length }} data
+                  </span>
+                  <span class="badge bg-primary-transparent text-primary">
+                    Dipilih: {{ selectedKomprehensifIds.length }}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-primary btn-wave"
+                    :disabled="
+                      komprehensifSyncing ||
+                      selectedKomprehensifIds.length === 0 ||
+                      !komprehensifHasColumns
+                    "
+                    @click="startKomprehensifSync(false)"
+                  >
+                    <span
+                      v-if="komprehensifSyncing"
+                      class="spinner-border spinner-border-sm me-1"
+                    ></span>
+                    <i v-else class="ri-check-line me-1"></i>
+                    Sinkronkan Terpilih ({{ selectedKomprehensifIds.length }})
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-success btn-wave"
+                    :disabled="
+                      komprehensifSyncing ||
+                      komprehensifCandidates.length === 0 ||
+                      !komprehensifHasColumns
+                    "
+                    @click="startKomprehensifSync(true)"
+                  >
+                    <span
+                      v-if="komprehensifSyncing"
+                      class="spinner-border spinner-border-sm me-1"
+                    ></span>
+                    <i v-else class="ri-refresh-line me-1"></i>
+                    Sinkronkan Semua ({{ komprehensifCandidates.length }})
+                  </button>
+                </div>
+              </div>
+
+              <!-- Progress Bar -->
+              <div
+                v-if="komprehensifProgress.total > 0"
+                class="card border bg-light-subtle shadow-none mb-3"
+              >
+                <div class="card-body py-2 px-3">
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                    <span class="fw-semibold fs-13">
+                      <template v-if="komprehensifSyncing">
+                        Sedang memproses: {{ komprehensifProgress.currentLabel }}
+                      </template>
+                      <template v-else>
+                        Sinkronisasi Selesai
+                      </template>
+                    </span>
+                    <div class="d-flex align-items-center gap-2 fs-12">
+                      <span class="badge bg-success-transparent text-success">
+                        Berhasil: {{ komprehensifProgress.success }}
+                      </span>
+                      <span
+                        v-if="komprehensifProgress.failed > 0"
+                        class="badge bg-danger-transparent text-danger"
+                      >
+                        Gagal: {{ komprehensifProgress.failed }}
+                      </span>
+                      <span class="badge bg-primary">
+                        {{ komprehensifProgress.completed }} /
+                        {{ komprehensifProgress.total }} ({{
+                          komprehensifProgressPercent
+                        }}%)
+                      </span>
+                    </div>
+                  </div>
+                  <div class="progress" style="height: 10px">
+                    <div
+                      class="progress-bar"
+                      :class="[
+                        komprehensifSyncing
+                          ? 'progress-bar-striped progress-bar-animated bg-primary'
+                          : komprehensifProgress.failed > 0
+                          ? 'bg-warning'
+                          : 'bg-success',
+                      ]"
+                      role="progressbar"
+                      :style="{ width: `${komprehensifProgressPercent}%` }"
+                      :aria-valuenow="komprehensifProgressPercent"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                    ></div>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                v-if="filteredKomprehensifCandidates.length === 0"
+                class="text-center py-4 text-muted border rounded"
+              >
+                Tidak ada data SK 6 yang memenuhi filter tanggal diberlakukan TTD.
+              </div>
+
+              <div
+                v-else
+                class="table-responsive border rounded"
+                style="max-height: 380px; overflow-y: auto"
+              >
+                <table class="table table-hover table-sm align-middle mb-0 fs-13">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th width="42" class="text-center">
+                        <input
+                          type="checkbox"
+                          class="form-check-input"
+                          :checked="isAllKomprehensifSelected"
+                          :disabled="komprehensifSyncing"
+                          @change="toggleSelectAllKomprehensif"
+                          title="Pilih Semua"
+                        />
+                      </th>
+                      <th width="50">No</th>
+                      <th>Mahasiswa</th>
+                      <th>Prodi &amp; Tgl Surat</th>
+                      <th>Nilai Komprehensif</th>
+                      <th width="220">Status Sinkron</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="(item, idx) in filteredKomprehensifCandidates"
+                      :key="item.id"
+                    >
+                      <td class="text-center">
+                        <input
+                          type="checkbox"
+                          class="form-check-input"
+                          :checked="selectedKomprehensifIds.includes(item.id)"
+                          :disabled="komprehensifSyncing"
+                          @change="toggleKomprehensifItem(item.id)"
+                        />
+                      </td>
+                      <td>{{ idx + 1 }}</td>
+                      <td>
+                        <div class="fw-semibold">{{ item.nama_lengkap }}</div>
+                        <small class="text-muted font-monospace">{{ item.nim }}</small>
+                      </td>
+                      <td>
+                        <div>{{ item.prodi_nama }}</div>
+                        <small class="text-muted">
+                          {{ item.record_date_formatted || item.tanggal }}
+                        </small>
+                      </td>
+                      <td>
+                        <span
+                          v-if="item.komprehensif_display"
+                          class="badge"
+                          :class="
+                            item.komprehensif_display === 'Belum Lulus' ||
+                            item.komprehensif_display.includes('(Tidak Lulus)')
+                              ? 'bg-warning-transparent text-warning'
+                              : 'bg-success-transparent text-success'
+                          "
+                        >
+                          {{ item.komprehensif_display }}
+                        </span>
+                        <span v-else class="text-muted fs-12">Belum disinkron</span>
+                        <div
+                          v-if="item.komprehensif_synced_at_formatted"
+                          class="text-muted fs-11 mt-1"
+                        >
+                          {{ item.komprehensif_synced_at_formatted }}
+                        </div>
+                      </td>
+                      <td>
+                        <template v-if="komprehensifRowStatus[item.id]">
+                          <span
+                            v-if="komprehensifRowStatus[item.id].state === 'pending'"
+                            class="badge bg-light text-secondary border"
+                          >
+                            Menunggu antrean...
+                          </span>
+                          <span
+                            v-else-if="komprehensifRowStatus[item.id].state === 'processing'"
+                            class="badge bg-info-transparent text-info"
+                          >
+                            <span class="spinner-border spinner-border-sm me-1"></span>
+                            Sinkronisasi...
+                          </span>
+                          <span
+                            v-else-if="komprehensifRowStatus[item.id].state === 'success'"
+                            class="badge bg-success-transparent text-success"
+                          >
+                            <i class="ri-check-line me-1"></i>
+                            {{ komprehensifRowStatus[item.id].message }}
+                          </span>
+                          <span
+                            v-else-if="komprehensifRowStatus[item.id].state === 'error'"
+                            class="badge bg-danger-transparent text-danger text-wrap text-start"
+                          >
+                            <i class="ri-error-warning-line me-1"></i>
+                            {{ komprehensifRowStatus[item.id].message }}
+                          </span>
+                        </template>
+                        <span v-else class="text-muted fs-12">-</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="komprehensifSyncing"
+              @click="closeKomprehensifModal"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -141,6 +141,13 @@
             <td>:</td>
             <td>{{ $alamat }}</td>
         </tr>
+        @if(!empty($nilai_komprehensif))
+        <tr>
+            <td class="label">Nilai Komprehensif</td>
+            <td>:</td>
+            <td>{{ $nilai_komprehensif }}</td>
+        </tr>
+        @endif
         <tr>
             <td class="label">Kelas</td>
             <td>:</td>

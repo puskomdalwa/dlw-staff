@@ -443,6 +443,13 @@
             <td>:</td>
             <td>{{ $alamat }}</td>
         </tr>
+        @if(!empty($nilai_komprehensif))
+        <tr>
+            <td class="label">Nilai Komprehensif</td>
+            <td>:</td>
+            <td>{{ $nilai_komprehensif }}</td>
+        </tr>
+        @endif
     </table>
 
     <div class="paragraf" style="text-indent: 0;">

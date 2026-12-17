@@ -321,6 +321,8 @@ Route::post('/sk6/integration-config', [\App\Http\Controllers\Api\Sk6SignatureCo
 Route::post('/sk6/integration-config/regenerate', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'regenerateApiKey'])->middleware('auth:sanctum');
 Route::get('/sk6/signer-defaults', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'getSignerDefaults'])->middleware('auth:sanctum');
 Route::post('/sk6/signer-defaults', [\App\Http\Controllers\Api\Sk6SignatureController::class, 'updateSignerDefaults'])->middleware('auth:sanctum');
+Route::get('/sk6/komprehensif/candidates', [\App\Http\Controllers\Api\Sk6Controller::class, 'komprehensifCandidates'])->middleware('auth:sanctum');
+Route::post('/sk6/{id}/sync-komprehensif', [\App\Http\Controllers\Api\Sk6Controller::class, 'syncKomprehensif'])->middleware('auth:sanctum');
 Route::get('/sk6', [\App\Http\Controllers\Api\Sk6Controller::class, 'index'])->middleware('auth:sanctum');
 Route::get('/sk6/{id}', [\App\Http\Controllers\Api\Sk6Controller::class, 'show'])->middleware('auth:sanctum');
 Route::post('/sk6', [\App\Http\Controllers\Api\Sk6Controller::class, 'store'])->middleware('auth:sanctum');
