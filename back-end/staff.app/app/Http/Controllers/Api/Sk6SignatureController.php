@@ -787,6 +787,8 @@ class Sk6SignatureController extends Controller
                 'skukd' => $sk6->skUjianKomprehensifDiniyah?->nomor_surat,
                 'skqa' => $sk6->skQismulAman?->nomor_surat,
             ],
+            'drive_link' => $sk6->drive_link,
+            'signed_drive_link' => $sk6->signed_drive_link,
             'signed_count' => $signedCount,
             'total_steps' => count($steps),
             'is_completed' => $isTimelineActive && $signedCount === count($steps),

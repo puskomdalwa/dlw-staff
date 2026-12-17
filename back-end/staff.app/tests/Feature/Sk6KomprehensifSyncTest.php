@@ -341,4 +341,40 @@ class Sk6KomprehensifSyncTest extends TestCase
         $this->assertStringContainsString('Nilai Komprehensif', $html);
         $this->assertStringContainsString('Belum Lulus', $html);
     }
+
+    public function test_external_sk6_api_includes_drive_link_and_signed_drive_link(): void
+    {
+        [$user, $prodi] = $this->createUserAndProdi();
+
+        $apiKey = IntegrationApiKey::getOrCreateDefault($user->id);
+        $apiKey->forceFill(['tanggal_diberlakukan' => '2026-12-12'])->save();
+
+        $sk6 = $this->createSk6Record($user, $prodi, '202385030055', 'Mahasiswa Drive URL', '2026-12-15', '005');
+        $sk6->forceFill([
+            'drive_link' => 'https://drive.google.com/file/d/UNSIGNED_123/view',
+            'signed_drive_link' => 'https://drive.google.com/file/d/SIGNED_456/view',
+        ])->save();
+
+        $headers = ['X-API-Key' => $apiKey->api_key];
+
+        $this->getJson('/api/external/sk6', $headers)
+            ->assertStatus(200)
+            ->assertJsonPath('data.items.0.drive_link', 'https://drive.google.com/file/d/UNSIGNED_123/view')
+            ->assertJsonPath('data.items.0.signed_drive_link', 'https://drive.google.com/file/d/SIGNED_456/view');
+
+        $this->getJson("/api/external/sk6/{$sk6->id}", $headers)
+            ->assertStatus(200)
+            ->assertJsonPath('data.drive_link', 'https://drive.google.com/file/d/UNSIGNED_123/view')
+            ->assertJsonPath('data.signed_drive_link', 'https://drive.google.com/file/d/SIGNED_456/view');
+
+        $this->getJson("/api/external/sk6/by-nim/{$sk6->nim}", $headers)
+            ->assertStatus(200)
+            ->assertJsonPath('data.drive_link', 'https://drive.google.com/file/d/UNSIGNED_123/view')
+            ->assertJsonPath('data.signed_drive_link', 'https://drive.google.com/file/d/SIGNED_456/view');
+
+        $this->getJson('/api/external/sk6/all', $headers)
+            ->assertStatus(200)
+            ->assertJsonPath('data.items.0.drive_link', 'https://drive.google.com/file/d/UNSIGNED_123/view')
+            ->assertJsonPath('data.items.0.signed_drive_link', 'https://drive.google.com/file/d/SIGNED_456/view');
+    }
 }

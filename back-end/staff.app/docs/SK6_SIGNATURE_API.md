@@ -72,6 +72,8 @@ Contoh Response `200 OK`:
         "prodi_nama": "Pendidikan Bahasa Arab",
         "jenis_kelamin": "L",
         "tanggal": "2026-11-21",
+        "drive_link": "https://drive.google.com/file/d/.../view",
+        "signed_drive_link": null,
         "signed_count": 1,
         "total_steps": 6,
         "is_completed": false,
