@@ -1,5 +1,5 @@
 <script lang="ts">
-import { defineComponent, onMounted, ref, watch } from "vue";
+import { defineComponent, nextTick, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { toast } from "vue3-toastify";
 import "vue3-toastify/dist/index.css";
@@ -14,8 +14,10 @@ export default defineComponent({
   },
 
   setup() {
-    const { authenticateUser } = useAuthStore();
+    const authStore = useAuthStore();
     // use authenticateUser action from  auth store
+
+    const usernameInput = ref<HTMLInputElement | null>(null);
 
     const user: any = ref({
       username: null,
@@ -27,7 +29,8 @@ export default defineComponent({
     const router = useRouter();
 
     const login = async () => {
-      let data = await authenticateUser(user.value);
+      if (authStore.loading) return;
+      let data = await authStore.authenticateUser(user.value);
       if (data.authenticated) {
         toast.success("Logged In", {
           theme: "auto",
@@ -56,6 +59,10 @@ export default defineComponent({
     };
 
     onMounted(() => {
+      nextTick(() => {
+        usernameInput.value?.focus();
+      });
+
       if (localStorage.getItem("visited") === "true") {
         setBodyClass("add");
       } else {
@@ -84,6 +91,8 @@ export default defineComponent({
     return {
       user,
       login,
+      usernameInput,
+      authStore,
     };
   },
 });
@@ -112,60 +121,68 @@ export default defineComponent({
                 input username dan password anda
               </p>
             </div>
-            <div class="row gy-3">
-              <div class="col-xl-12">
-                <label for="signin-email" class="form-label text-default"
-                  >Username</label
-                >
-                <input
-                  type="text"
-                  class="form-control"
-                  id="signin-email"
-                  v-model="user.username"
-                  placeholder="Enter Email"
-                />
-              </div>
-              <div class="col-xl-12 mb-2">
-                <label
-                  for="signin-password"
-                  class="form-label text-default d-block"
-                  >Password</label
-                >
-                <div class="position-relative">
-                  <PasswordInput
-                    v-model="user.password"
-                    name="psw"
-                    id="password"
-                    placeholder="Password"
-                    required
+            <form @submit.prevent="login" novalidate>
+              <div class="row gy-3">
+                <div class="col-xl-12">
+                  <label for="signin-email" class="form-label text-default"
+                    >Username</label
+                  >
+                  <input
+                    ref="usernameInput"
+                    type="text"
+                    class="form-control"
+                    id="signin-email"
+                    v-model="user.username"
+                    placeholder="Enter Email"
+                    autofocus
                   />
                 </div>
-                <div class="mt-3">
-                  <div class="form-check custom-login">
-                    <input
-                      class="form-check-input"
-                      type="checkbox"
-                      value=""
-                      id="defaultCheck1"
-                      checked
+                <div class="col-xl-12 mb-2">
+                  <label
+                    for="signin-password"
+                    class="form-label text-default d-block"
+                    >Password</label
+                  >
+                  <div class="position-relative">
+                    <PasswordInput
+                      v-model="user.password"
+                      name="psw"
+                      id="password"
+                      placeholder="Password"
+                      required
                     />
-                    <label class="form-check-label" for="defaultCheck1">
-                      Remember me
-                    </label>
-                    <router-link
-                      to="/pages/authentication/reset-password/basic"
-                      class="float-end link-danger fw-medium fs-12"
-                      >Forget password ?</router-link
-                    >
+                  </div>
+                  <div class="mt-3">
+                    <div class="form-check custom-login">
+                      <input
+                        class="form-check-input"
+                        type="checkbox"
+                        value=""
+                        id="defaultCheck1"
+                        checked
+                      />
+                      <label class="form-check-label" for="defaultCheck1">
+                        Remember me
+                      </label>
+                      <router-link
+                        to="/pages/authentication/reset-password/basic"
+                        class="float-end link-danger fw-medium fs-12"
+                        >Forget password ?</router-link
+                      >
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-            <div class="d-grid mt-2">
-              <button class="btn btn-primary w-100 mt-2" @click="login">
-                Sign In
-              </button>
-            </div>
+              <div class="d-grid mt-2">
+                <button
+                  type="submit"
+                  class="btn btn-primary w-100 mt-2"
+                  :disabled="authStore.loading"
+                >
+                  Sign In
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       </div>
