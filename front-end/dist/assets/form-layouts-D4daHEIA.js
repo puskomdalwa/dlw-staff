@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/form-layouts-D4daHEIA.js
 import{_ as c}from"./pageheader-DW1liMKz.js";import{S as o}from"./showcodeCard-X7mgY9P9.js";import{d as t,c as r,e as d,f as s,g as l,w as a,F as n,_ as m}from"./index-Dx1U_Un_.js";let p={script:`
+========
+import{_ as c}from"./pageheader-nH942bM6.js";import{S as o}from"./showcodeCard-Ek6MihW0.js";import{d as t,c as r,e as d,f as s,g as l,w as a,F as n,_ as m}from"./index-Cg1RGBJA.js";let p={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/form-layouts-Gona2Gy2.js
      <div class="mb-3">
                     <label for="form-text" class="form-label fs-14 text-dark">Enter name</label>
                     <input type="text" class="form-control" id="form-text" placeholder="full name">

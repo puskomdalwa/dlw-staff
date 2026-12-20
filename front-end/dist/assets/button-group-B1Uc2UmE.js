@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/button-group-B1Uc2UmE.js
 import{_ as e}from"./pageheader-DW1liMKz.js";import{S as a}from"./showcodeCard-X7mgY9P9.js";import{_ as i,c as s,e as r,f as n,g as t,w as b,F as u}from"./index-Dx1U_Un_.js";let c={script:`
+========
+import{_ as e}from"./pageheader-nH942bM6.js";import{S as a}from"./showcodeCard-Ek6MihW0.js";import{_ as i,c as s,e as r,f as n,g as t,w as b,F as u}from"./index-Cg1RGBJA.js";let c={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/button-group-CshhhOwK.js
    <div class="btn-group" role="group" aria-label="Basic example">
                     <button type="button" class="btn btn-info btn-wave"><i class="bi bi-skip-backward"></i></button>
                     <button type="button" class="btn btn-info btn-wave"><i class="bi bi-pause"></i></button>

@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/floating-labels-CzAkfvG7.js
 import{_ as n}from"./pageheader-DW1liMKz.js";import{S as o}from"./showcodeCard-X7mgY9P9.js";import{d as s,c as r,e as c,f as e,g as l,w as t,F as d,_ as m}from"./index-Dx1U_Un_.js";let f={script:`
+========
+import{_ as n}from"./pageheader-nH942bM6.js";import{S as o}from"./showcodeCard-Ek6MihW0.js";import{d as s,c as r,e as c,f as e,g as l,w as t,F as d,_ as m}from"./index-Cg1RGBJA.js";let f={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/floating-labels-0hoZ3QCa.js
 <div class="form-floating mb-3">
                     <input type="email" class="form-control" id="floatingInput" placeholder="name@example.com">
                     <label for="floatingInput">Email address</label>

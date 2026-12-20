@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/dropdowns-DsnlSLRo.js
 import{_ as g}from"./pageheader-DW1liMKz.js";import{S as a}from"./showcodeCard-X7mgY9P9.js";import{_ as h,c as l,e as n,f as d,g as o,w as e,F as c,s as u,C as p,t as w,j as r}from"./index-Dx1U_Un_.js";let f={script:`
+========
+import{_ as g}from"./pageheader-nH942bM6.js";import{S as a}from"./showcodeCard-Ek6MihW0.js";import{_ as h,c as l,e as n,f as d,g as o,w as e,F as c,x as u,D as p,t as w,k as r}from"./index-Cg1RGBJA.js";let f={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/dropdowns-DaXJfZTe.js
      <div class="btn-list d-flex align-items-center flex-wrap">
                 <div class="dropdown">
                     <button class="btn btn-primary dropdown-toggle" type="button" id="dropdownMenuButton1" data-bs-toggle="dropdown" aria-expanded="false">

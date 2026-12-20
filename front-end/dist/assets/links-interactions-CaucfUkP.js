@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/links-interactions-CaucfUkP.js
 import{_ as o}from"./pageheader-DW1liMKz.js";import{S as a}from"./showcodeCard-X7mgY9P9.js";import{_ as s,c,e as d,f as n,g as e,w as l,j as t,F as p}from"./index-Dx1U_Un_.js";let u={script:`
+========
+import{_ as o}from"./pageheader-nH942bM6.js";import{S as a}from"./showcodeCard-Ek6MihW0.js";import{_ as s,c,e as d,f as n,g as e,w as l,k as t,F as p}from"./index-Cg1RGBJA.js";let u={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/links-interactions-Cg_wyDaN.js
     <p class="user-select-all">This paragraph will be entirely selected when clicked by the user.</p>
                         <p class="user-select-auto">This paragraph has default select behavior.</p>
                         <p class="user-select-none mb-0">This paragraph will not be selectable when clicked by the user.</p>`},k={script:`

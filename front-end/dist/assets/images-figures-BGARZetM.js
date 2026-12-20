@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/images-figures-BGARZetM.js
 import{_ as o}from"./pageheader-DW1liMKz.js";import{S as t}from"./showcodeCard-X7mgY9P9.js";import{_ as m,c,e as g,f as a,g as e,w as d,j as s,F as r}from"./index-Dx1U_Un_.js";const n="/images/media/media-48.jpg",u="/images/media/media-49.jpg",p="/images/media/media-50.jpg",f="/images/media/media-53.jpg",_="/images/media/media-55.jpg",b="/images/media/media-54.jpg",v="/images/media/media-56.jpg",x="/images/media/media-57.jpg",h="/images/media/media-51.jpg",j="/images/media/media-52.jpg";let I={script:`<p class="card-title mb-3">Use <code> .img-fluid </code>class to the img tag to get responsive image.</p>
+========
+import{_ as o}from"./pageheader-nH942bM6.js";import{S as t}from"./showcodeCard-Ek6MihW0.js";import{_ as m,c,e as g,f as a,g as e,w as d,k as s,F as r}from"./index-Cg1RGBJA.js";const n="/images/media/media-48.jpg",u="/images/media/media-49.jpg",p="/images/media/media-50.jpg",f="/images/media/media-53.jpg",_="/images/media/media-55.jpg",b="/images/media/media-54.jpg",v="/images/media/media-56.jpg",x="/images/media/media-57.jpg",h="/images/media/media-51.jpg",j="/images/media/media-52.jpg";let I={script:`<p class="card-title mb-3">Use <code> .img-fluid </code>class to the img tag to get responsive image.</p>
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/images-figures-CGebdpbT.js
             <div class="text-center">
                 <img src="/images/media/media-48.jpg" class="img-fluid" alt="...">
             </div>`},U={script:`<p class="card-title mb-3">Use <code>.rounded</code> class along with <code>.img-fluid</code> to get border radius.</p>

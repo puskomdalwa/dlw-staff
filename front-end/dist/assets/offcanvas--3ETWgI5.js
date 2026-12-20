@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/offcanvas--3ETWgI5.js
 import{_ as i}from"./12-DYPrdulL.js";import{_ as t}from"./1-D00sKJHD.js";import{f as d}from"./6-B4-aqYQy.js";import{f as n}from"./14-K6D5l3vM.js";import{_ as o}from"./pageheader-DW1liMKz.js";import{S as c}from"./showcodeCard-X7mgY9P9.js";import{d as v,c as f,e as g,f as e,g as a,w as m,j as s,F as p,_ as b}from"./index-Dx1U_Un_.js";let u={script:`<a class="btn btn-primary mb-1 me-2" data-bs-toggle="offcanvas" href="#offcanvasExample" role="button"
+========
+import{_ as i}from"./12-DYPrdulL.js";import{_ as t}from"./1-D00sKJHD.js";import{f as d}from"./6-B4-aqYQy.js";import{f as n}from"./14-K6D5l3vM.js";import{_ as o}from"./pageheader-nH942bM6.js";import{S as c}from"./showcodeCard-Ek6MihW0.js";import{d as v,c as f,e as g,f as e,g as a,w as m,k as s,F as p,_ as b}from"./index-Cg1RGBJA.js";let u={script:`<a class="btn btn-primary mb-1 me-2" data-bs-toggle="offcanvas" href="#offcanvasExample" role="button"
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/offcanvas-D31k-x9B.js
                     aria-controls="offcanvasExample">
                     Link with href
                 </a>

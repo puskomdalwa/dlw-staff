@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/modals-closes-V9N3g8Xt.js
 import{d as y,o as m,a2 as u,ak as p,l as x,c as h,e as f,f as t,g as a,w as e,j as n,F as M,_ as L}from"./index-Dx1U_Un_.js";import{_ as C}from"./pageheader-DW1liMKz.js";import{S as o}from"./showcodeCard-X7mgY9P9.js";let w={script:`
+========
+import{d as y,o as m,a2 as u,ak as p,m as x,c as h,e as f,f as t,g as a,w as e,k as n,F as M,_ as L}from"./index-Cg1RGBJA.js";import{_ as C}from"./pageheader-nH942bM6.js";import{S as o}from"./showcodeCard-Ek6MihW0.js";let w={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/modals-closes-_dGA5QaJ.js
     <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#exampleModal">
                 Launch demo modal
             </button>

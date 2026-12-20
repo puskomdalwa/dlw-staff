@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/object-fit-Cd0f-Xpe.js
 import{m as s}from"./media-28-IXwGXoWo.js";import{_ as a}from"./pageheader-DW1liMKz.js";import{S as c}from"./showcodeCard-X7mgY9P9.js";import{_ as r,c as n,e as m,f as e,g as o,w as l,F as b}from"./index-Dx1U_Un_.js";const i="/assets/1-Bk8m3WaT.mp4";let u={script:`
+========
+import{m as s}from"./media-28-IXwGXoWo.js";import{_ as a}from"./pageheader-nH942bM6.js";import{S as c}from"./showcodeCard-Ek6MihW0.js";import{_ as r,c as n,e as m,f as e,g as o,w as l,F as b}from"./index-Cg1RGBJA.js";const i="/assets/1-Bk8m3WaT.mp4";let u={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/object-fit-CDQPRKYn.js
    <img src="/images/media/media-28.jpg" class="object-fit-contain border rounded" alt="...">`},j={script:`
      <img src="/images/media/media-28.jpg" class="object-fit-cover border rounded" alt="...">`},p={script:`
      <img src="/images/media/media-28.jpg" class="object-fit-fill border rounded" alt="...">`},f={script:`

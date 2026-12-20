@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/accordions-collapse-BY8PKupr.js
 import{_ as c}from"./pageheader-DW1liMKz.js";import{S as s}from"./showcodeCard-X7mgY9P9.js";import{d as n,c as d,e as r,f as t,g as o,w as i,j as a,F as h,_ as p}from"./index-Dx1U_Un_.js";let u={script:`
+========
+import{_ as c}from"./pageheader-nH942bM6.js";import{S as s}from"./showcodeCard-Ek6MihW0.js";import{d as n,c as d,e as r,f as t,g as o,w as i,k as a,F as h,_ as p}from"./index-Cg1RGBJA.js";let u={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/accordions-collapse-D8INB4S9.js
         <div class="accordion" id="accordionExample">
                 <div class="accordion-item">
                     <h2 class="accordion-header" id="headingOne">

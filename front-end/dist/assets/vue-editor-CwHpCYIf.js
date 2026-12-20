@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/vue-editor-CwHpCYIf.js
 import{_ as u}from"./pageheader-DW1liMKz.js";import{S as l}from"./showcodeCard-X7mgY9P9.js";import{_ as p,b as m,c as b,e as f,f as e,g as o,w as s,F as h}from"./index-Dx1U_Un_.js";let _={script:`
+========
+import{_ as u}from"./pageheader-nH942bM6.js";import{S as l}from"./showcodeCard-Ek6MihW0.js";import{_ as p,b as m,c as b,e as f,f as e,g as o,w as a,F as h}from"./index-Cg1RGBJA.js";let _={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/vue-editor-nd4bLMsD.js
     <vue-editor v-model="content"></vue-editor>`},v={script:`
 
         data(){ 

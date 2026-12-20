@@ -13,6 +13,7 @@ use App\Models\JenisSurat;
 use App\Models\LogSurat;
 use App\Models\NoSurat;
 use App\Models\Prodi;
+use App\Services\Sk6KomprehensifSyncService;
 use App\Services\Sk6SignatureService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -925,6 +926,266 @@ class Sk6Controller extends Controller
         }
     }
 
+    public function komprehensifCandidates(Request $request)
+    {
+        $signatureService = app(Sk6SignatureService::class);
+        $signatureService->expireOverdueSignatures();
+        $effectiveDate = $signatureService->getEffectiveDate();
+        $effectiveDateFormatted = $signatureService->getEffectiveDateFormatted($effectiveDate);
+
+        $query = SuratKeterangan6::with([
+            'prodi',
+            'skLulusMk',
+            'skUjianKomprehensifDiniyah',
+        ]);
+
+        if ($request->filled('prodi_id')) {
+            $query->where('prodi_id', $request->prodi_id);
+        }
+
+        $user = Auth::user();
+        if ($user?->prodi) {
+            $query->where('prodi_id', $user->prodi->id);
+        }
+
+        if ($user?->jenis_kelamin) {
+            $authGender = $user->jenis_kelamin;
+            $query->whereHas('skLulusMk', function ($q) use ($authGender) {
+                $q->where('jenis_kelamin', $authGender);
+            });
+        }
+
+        \App\Services\SignatureStepFilter::applyEffectiveDateFilter(
+            $query,
+            $effectiveDate,
+            'tanggal',
+            'created_at'
+        );
+
+        if ($request->filled('search')) {
+            $search = $request->input('search');
+            $query->where(function ($q) use ($search) {
+                $q->where('nim', 'like', "%{$search}%")
+                    ->orWhere('nama_mhs', 'like', "%{$search}%")
+                    ->orWhereHas('prodi', function ($qProdi) use ($search) {
+                        $qProdi->where('nama', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        $records = $query->orderByDesc('id')->get();
+        $hasColumns = Sk6KomprehensifSyncService::hasKomprehensifColumns();
+
+        $formatted = $records->map(function (SuratKeterangan6 $item) use ($signatureService, $hasColumns) {
+            $skukd = $item->skUjianKomprehensifDiniyah;
+            $recordDate = $signatureService->getRecordEffectiveDate($item);
+            $syncedAt = $hasColumns ? ($skukd?->komprehensif_synced_at ?? null) : null;
+
+            return [
+                'id' => $item->id,
+                'nama_lengkap' => $item->nama_mhs,
+                'nim' => $item->nim,
+                'prodi_nama' => $item->prodi?->nama ?? '-',
+                'tanggal' => $item->tanggal,
+                'record_date_formatted' => \App\Services\SignatureStepFilter::formatEffectiveDateIndonesian($recordDate),
+                'nilai_komprehensif_angka' => $hasColumns ? ($skukd?->nilai_komprehensif_angka ?? null) : null,
+                'nilai_komprehensif_huruf' => $hasColumns ? ($skukd?->nilai_komprehensif_huruf ?? null) : null,
+                'status_komprehensif' => $hasColumns ? ($skukd?->status_komprehensif ?? null) : null,
+                'komprehensif_display' => $hasColumns ? Sk6KomprehensifSyncService::formatFromModel($skukd) : null,
+                'komprehensif_synced_at_formatted' => $syncedAt
+                    ? Carbon::parse($syncedAt)->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB'
+                    : null,
+                'is_completed' => $signatureService->isCompleted($item, false),
+                'drive_link' => $item->drive_link,
+                'signed_drive_link' => $item->signed_drive_link,
+            ];
+        })->values();
+
+        return response()->json([
+            'status' => true,
+            'data' => $formatted,
+            'meta' => [
+                'total' => $formatted->count(),
+                'tanggal_diberlakukan' => $effectiveDate,
+                'tanggal_diberlakukan_formatted' => $effectiveDateFormatted,
+                'has_komprehensif_columns' => $hasColumns,
+            ],
+            'message' => 'Data kandidat sinkronisasi komprehensif berhasil diambil',
+        ]);
+    }
+
+    public function syncKomprehensif(Request $request, $id)
+    {
+        if (!Sk6KomprehensifSyncService::hasKomprehensifColumns()) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Kolom nilai komprehensif belum ada di database. Jalankan: php artisan migrate --path=database/migrations/update-sk6-komprehensif',
+            ], 422);
+        }
+
+        $sk6 = SuratKeterangan6::with([
+            'prodi',
+            'skLulusMk',
+            'skUjianKomprehensifDiniyah',
+        ])->find($id);
+
+        if (!$sk6) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Data SK 6 tidak ditemukan',
+            ], 404);
+        }
+
+        $user = Auth::user();
+        if ($user?->prodi && (int) $sk6->prodi_id !== (int) $user->prodi->id) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Anda tidak memiliki akses ke data SK 6 prodi ini',
+            ], 403);
+        }
+        if ($user?->jenis_kelamin && $sk6->skLulusMk && $sk6->skLulusMk->jenis_kelamin !== $user->jenis_kelamin) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Anda tidak memiliki akses ke data SK 6 ini',
+            ], 403);
+        }
+
+        $signatureService = app(Sk6SignatureService::class);
+        $effectiveDate = $signatureService->getEffectiveDate();
+        if (!$signatureService->isTimelineActive($sk6, $effectiveDate)) {
+            $formatted = $signatureService->getEffectiveDateFormatted($effectiveDate) ?? $effectiveDate;
+            return response()->json([
+                'status' => false,
+                'message' => "Data SK 6 ini berada sebelum tanggal diberlakukan timeline TTD QR ({$formatted}).",
+            ], 422);
+        }
+
+        $skukd = $sk6->skUjianKomprehensifDiniyah;
+        if (!$skukd) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Data Surat Keterangan Ujian Komprehensif Diniyah tidak ditemukan untuk SK 6 ini.',
+            ], 422);
+        }
+
+        $syncService = app(Sk6KomprehensifSyncService::class);
+        try {
+            $fetched = $syncService->fetchNilaiByNim((string) $sk6->nim);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        try {
+            $syncService->applyToSkukd($skukd, $fetched);
+            $sk6->refresh();
+            $skukd->refresh();
+
+            $sklmkRefetched = $this->getSklmkDetail($sk6->surat_keterangan_lulus_mata_kuliah_id);
+            $prodiFolder = $sklmkRefetched->nama_prodi ?? ($sk6->prodi?->nama ?? 'UMUM');
+
+            if ($sklmkRefetched) {
+                $pdfData = $this->buildSk6PdfData($sk6, $sklmkRefetched, false);
+                $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.sk_6', $pdfData)->setPaper('a4', 'portrait');
+
+                $safeNim = \App\Services\SuratService::sanitizeFileSegment($sklmkRefetched->nim ?? null, (string) $sk6->id);
+                $fileName = 'SK6_' . $safeNim . '_' . uniqid() . '.pdf';
+                $directory = \App\Services\SuratService::resolvePdfDirectory($prodiFolder, 'Sk6Controller');
+                $path = $directory . $fileName;
+
+                $oldLocalPath = $sk6->local_path;
+                $oldDriveFileId = $sk6->drive_file_id;
+
+                $pdf->save($path);
+
+                if (!empty($oldLocalPath) && $oldLocalPath !== $path && file_exists($oldLocalPath)) {
+                    @unlink($oldLocalPath);
+                }
+                if (!empty($oldDriveFileId)) {
+                    \App\Services\GoogleDrive::deleteFile($oldDriveFileId);
+                }
+
+                $sk6->update([
+                    'local_path' => $path,
+                    'drive_file_id' => null,
+                    'drive_link' => null,
+                ]);
+
+                \App\Jobs\UploudSuratToDrive::dispatch(
+                    $sk6->id,
+                    'Surat Keterangan 6',
+                    $prodiFolder,
+                    SuratKeterangan6::class
+                );
+            }
+
+            $isCompleted = $signatureService->isCompleted($sk6, false);
+            if ($isCompleted) {
+                $signatureService->regenerateSignedSk6Pdf($sk6);
+                $signatureService->queueCompleteDriveUpload($sk6);
+            }
+
+            $oldSkukdDriveId = $skukd->drive_file_id;
+            $oldSkukdLocalPath = $skukd->local_path;
+            if (!empty($oldSkukdDriveId)) {
+                \App\Services\GoogleDrive::deleteFile($oldSkukdDriveId);
+            }
+            if (!empty($oldSkukdLocalPath) && file_exists($oldSkukdLocalPath)) {
+                @unlink($oldSkukdLocalPath);
+            }
+            $skukd->update([
+                'drive_file_id' => null,
+                'drive_link' => null,
+                'status' => 'pending',
+            ]);
+
+            $individualSkukdPath = $this->generateSkukdPdf($skukd->id);
+            if ($individualSkukdPath) {
+                \App\Jobs\UploudSuratToDrive::dispatch(
+                    $skukd->id,
+                    'Surat Keterangan Ujian Komprehensif Diniyah',
+                    $prodiFolder,
+                    SuratKeteranganUjianKomprehensifDiniyah::class
+                );
+            }
+
+            $sk6->refresh();
+            $skukd->refresh();
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Sinkronisasi komprehensif berhasil dan surat sedang diupload ke Google Drive.',
+                'data' => [
+                    'id' => $sk6->id,
+                    'nim' => $sk6->nim,
+                    'nama_lengkap' => $sk6->nama_mhs,
+                    'nilai_komprehensif_angka' => $skukd->nilai_komprehensif_angka,
+                    'nilai_komprehensif_huruf' => $skukd->nilai_komprehensif_huruf,
+                    'status_komprehensif' => $skukd->status_komprehensif,
+                    'komprehensif_display' => Sk6KomprehensifSyncService::formatFromModel($skukd),
+                    'komprehensif_synced_at_formatted' => $skukd->komprehensif_synced_at
+                        ? $skukd->komprehensif_synced_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y H:i') . ' WIB'
+                        : null,
+                    'drive_link' => $sk6->drive_link,
+                    'signed_drive_link' => $sk6->signed_drive_link,
+                    'is_completed' => $isCompleted,
+                ],
+            ]);
+        } catch (\Throwable $th) {
+            Log::error("SK6 syncKomprehensif error for ID {$id}: " . $th->getMessage(), [
+                'file' => $th->getFile(),
+                'line' => $th->getLine(),
+            ]);
+
+            return response()->json([
+                'status' => false,
+                'message' => 'Gagal melakukan sinkronisasi dan regenerasi surat: ' . $th->getMessage(),
+            ], 500);
+        }
+    }
+
     private function getSklmkDetail($id)
     {
         return SuratKeteranganLulusMataKuliah::leftJoin('prodi', 'prodi.id', '=', 'surat_keterangan_lulus_mata_kuliah.prodi_id')
@@ -1285,6 +1546,7 @@ class Sk6Controller extends Controller
                 'ttd' => $tddBase64,
                 'stempel' => $stempelBase64,
                 'petanda_tangan' => 'tidak',
+                'nilai_komprehensif' => Sk6KomprehensifSyncService::formatFromModel($data),
             ];
 
             $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.komprehensif', $pdfData)->setPaper('a4', 'portrait');

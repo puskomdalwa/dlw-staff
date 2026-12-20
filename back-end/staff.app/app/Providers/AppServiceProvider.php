@@ -25,6 +25,7 @@ class AppServiceProvider extends ServiceProvider
             database_path('migrations/update-sk6'),
             database_path('migrations/update-pengambilan-ijazah'),
             database_path('migrations/update-start-timeline'),
+            database_path('migrations/update-sk6-komprehensif'),
         ]);
 
         try {

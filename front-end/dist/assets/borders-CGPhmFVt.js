@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/borders-CGPhmFVt.js
 import{_ as c}from"./pageheader-DW1liMKz.js";import{S as d}from"./showcodeCard-X7mgY9P9.js";import{_ as i,c as n,e as b,f as o,g as r,w as a,F as t}from"./index-Dx1U_Un_.js";const s="/images/media/media-58.jpg";let p={script:`
+========
+import{_ as c}from"./pageheader-nH942bM6.js";import{S as d}from"./showcodeCard-Ek6MihW0.js";import{_ as i,c as n,e as b,f as o,g as r,w as a,F as t}from"./index-Cg1RGBJA.js";const s="/images/media/media-58.jpg";let p={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/borders-DWYLiEe7.js
      <span class="border border-container"></span>
             <span class="border-top border-container"></span>
             <span class="border-end border-container"></span>

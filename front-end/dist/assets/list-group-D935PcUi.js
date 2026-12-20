@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/list-group-D935PcUi.js
 import{_ as h}from"./1-D00sKJHD.js";import{f}from"./3-BNysva2A.js";import{f as v}from"./6-B4-aqYQy.js";import{f as b}from"./15-BpjtG8xY.js";import{f as y}from"./13-DjOIqxVg.js";import{S as c}from"./showcodeCard-X7mgY9P9.js";import{_ as w}from"./pageheader-DW1liMKz.js";import{_ as k,c as i,e as a,f as o,g as t,w as n,F as u,s as p,C as r,t as d,j as e}from"./index-Dx1U_Un_.js";let _={script:`
+========
+import{_ as h}from"./1-D00sKJHD.js";import{f}from"./3-BNysva2A.js";import{f as v}from"./6-B4-aqYQy.js";import{f as b}from"./15-BpjtG8xY.js";import{f as y}from"./13-DjOIqxVg.js";import{S as c}from"./showcodeCard-Ek6MihW0.js";import{_ as w}from"./pageheader-nH942bM6.js";import{_ as k,c as i,e as a,f as o,g as t,w as n,F as u,x as p,D as r,t as d,k as e}from"./index-Cg1RGBJA.js";let _={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/list-group-TUJPgbd-.js
      <ul class="list-group">
                 <li class="list-group-item" v-for="(idx,index) in listData.BasicButtons" :key="index">
                     <div class="d-flex align-items-center">

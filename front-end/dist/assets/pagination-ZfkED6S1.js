@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/pagination-ZfkED6S1.js
 import{_ as c}from"./pageheader-DW1liMKz.js";import{S as l}from"./showcodeCard-X7mgY9P9.js";import{_ as p,c as n,e as r,f as s,g as a,w as e,F as g}from"./index-Dx1U_Un_.js";let v={script:`
+========
+import{_ as c}from"./pageheader-nH942bM6.js";import{S as l}from"./showcodeCard-Ek6MihW0.js";import{_ as p,c as n,e as r,f as s,g as a,w as e,F as g}from"./index-Cg1RGBJA.js";let v={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/pagination-B1XdhhRz.js
      <nav aria-label="Page navigation">
                     <ul class="pagination mb-0">
                         <li class="page-item disabled"><a class="page-link" href="javascript:void(0);">Previous</a></li>

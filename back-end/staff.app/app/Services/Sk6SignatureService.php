@@ -990,6 +990,7 @@ class Sk6SignatureService
 
             'stempel' => $stempelBase64,
             'petanda_tangan' => 'tidak',
+            'nilai_komprehensif' => Sk6KomprehensifSyncService::formatFromModel($skukd),
         ];
     }
 

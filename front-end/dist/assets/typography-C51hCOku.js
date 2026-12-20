@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/typography-C51hCOku.js
 import{S as i}from"./showcodeCard-X7mgY9P9.js";import{_ as n}from"./pageheader-DW1liMKz.js";import{_ as r,c as m,e as c,f as s,g as e,w as l,j as o,F as d}from"./index-Dx1U_Un_.js";let p={script:`
+========
+import{S as i}from"./showcodeCard-Ek6MihW0.js";import{_ as n}from"./pageheader-nH942bM6.js";import{_ as r,c as m,e as c,f as s,g as e,w as l,k as o,F as d}from"./index-Cg1RGBJA.js";let p={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/typography-KVD68CR4.js
     <h1 class="mb-3">h1. Bootstrap heading</h1>
             <h2 class="mb-3">h2. Bootstrap heading</h2>
             <h3 class="mb-3">h3. Bootstrap heading</h3>

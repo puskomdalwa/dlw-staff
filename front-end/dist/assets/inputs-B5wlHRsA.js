@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/inputs-B5wlHRsA.js
 import{_ as c}from"./pageheader-DW1liMKz.js";import{S as s}from"./showcodeCard-X7mgY9P9.js";import{_ as i,c as d,e as r,f as o,g as l,w as a,F as p}from"./index-Dx1U_Un_.js";let n={script:`<div class="row gy-4">
+========
+import{_ as c}from"./pageheader-nH942bM6.js";import{S as s}from"./showcodeCard-Ek6MihW0.js";import{_ as i,c as d,e as r,f as o,g as l,w as a,F as p}from"./index-Cg1RGBJA.js";let n={script:`<div class="row gy-4">
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/inputs-yY0Dz42J.js
                 <div class="col-xl-6 col-lg-6 col-md-6 col-sm-12">
                     <label for="input-label" class="form-label">Basic Input:</label>
                     <input type="text" class="form-control" id="input">

@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:front-end/dist/assets/input-group-BVInIB23.js
 import{_ as l,c as s,e as p,f as i,g as t,w as a,F as r}from"./index-Dx1U_Un_.js";import{_ as d}from"./pageheader-DW1liMKz.js";import{S as e}from"./showcodeCard-X7mgY9P9.js";let u={script:`
+========
+import{_ as l,c as s,e as p,f as i,g as t,w as a,F as r}from"./index-Cg1RGBJA.js";import{_ as d}from"./pageheader-nH942bM6.js";import{S as e}from"./showcodeCard-Ek6MihW0.js";let u={script:`
+>>>>>>>> a24b115127c1888fa72b38ade05573b054676991:front-end/dist/assets/input-group-Dj26x3Kj.js
 <div class="input-group mb-3">
                     <span class="input-group-text" id="basic-addon1">@</span>
                     <input type="text" class="form-control" placeholder="Username" aria-label="Username" aria-describedby="basic-addon1">
