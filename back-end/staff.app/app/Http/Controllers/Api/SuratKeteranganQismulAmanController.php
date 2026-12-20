@@ -353,7 +353,6 @@ class SuratKeteranganQismulAmanController extends Controller
             $skqa->drive_file_id = null;
             $skqa->drive_link = null;
             $skqa->status = 'pending';
-            $skqa->petanda_tangan = 'tidak';
             
             $signer = \App\Services\SuratService::resolveSigner('SKQA', [
                 'prodi_id' => $validate['prodi_id'] ?? $skqa->prodi_id ?? null,
@@ -472,11 +471,18 @@ class SuratKeteranganQismulAmanController extends Controller
             }
         }
 
-        if (isset($data->petanda_tangan) && in_array($data->petanda_tangan, ['ya'])) {
-            if ($settingJabatan && $settingJabatan->tandaTangan && $settingJabatan->tandaTangan->gambar) {
-                $tddPath = base_path('../public_html/' . $settingJabatan->tandaTangan->gambar);
-                if (file_exists($tddPath)) {
-                    $tddBase64 = SuratService::getBase64Image($tddPath);
+        if (isset($data->petanda_tangan) && $data->petanda_tangan === 'ya') {
+            if ($settingJabatan && $settingJabatan->tandaTangan) {
+                $ttdSource = $settingJabatan->tandaTangan->gambar ?: $settingJabatan->tandaTangan->tdd;
+                if (!empty($ttdSource)) {
+                    if (str_starts_with($ttdSource, 'data:image')) {
+                        $tddBase64 = $ttdSource;
+                    } else {
+                        $tddPath = base_path('../public_html/' . $ttdSource);
+                        if (file_exists($tddPath)) {
+                            $tddBase64 = SuratService::getBase64Image($tddPath);
+                        }
+                    }
                 }
             }
         }
