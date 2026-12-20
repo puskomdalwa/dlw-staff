@@ -32,6 +32,7 @@ export default defineComponent({
       tanggal_berlaku_sampai: "",
       tanggal: "",
       tanda_tangan_id: null as null | number,
+      petanda_tangan: "tidak",
     });
 
     async function getSurat() {
@@ -65,6 +66,7 @@ export default defineComponent({
               ? data.tanggal_berlaku_sampai.slice(0, 10)
               : "",
             tanggal: data.tanggal ? data.tanggal.slice(0, 10) : "",
+            petanda_tangan: data.petanda_tangan || "tidak",
           };
         }
       } catch (error) {
