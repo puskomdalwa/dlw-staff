@@ -295,6 +295,7 @@ Route::get('/surat-ketetapan-dosen/download-pdf/{id}', [SuratKetetapanDosenContr
 // Jadwal Sidang Routes
 Route::get('/jadwal-sidang', [JadwalSidangController::class, 'index'])->middleware('auth:sanctum');
 Route::get('/jadwal-sidang/mahasiswa', [JadwalSidangController::class, 'getMahasiswa'])->middleware('auth:sanctum');
+Route::get('/jadwal-sidang/download-pdf/{id}', [JadwalSidangController::class, 'downloadPdf'])->middleware('auth:sanctum');
 Route::get('/jadwal-sidang/{id}', [JadwalSidangController::class, 'show'])->middleware('auth:sanctum');
 Route::post('/jadwal-sidang', [JadwalSidangController::class, 'store'])->middleware('auth:sanctum');
 Route::put('/jadwal-sidang/{id}', [JadwalSidangController::class, 'update'])->middleware('auth:sanctum');

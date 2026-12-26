@@ -5,7 +5,7 @@ import type { ServerOptions } from "vue3-easy-data-table";
 import { toast } from "vue3-toastify";
 import "vue3-toastify/dist/index.css";
 import router from "../../router";
-import { apiDelete, apiGet } from "../../services/api/request";
+import { apiDelete, apiGet, apiPdf } from "../../services/api/request";
 import SimpleCardComponent from "../../shared/components/@spk/simple-card.vue";
 
 export default defineComponent({
@@ -136,6 +136,33 @@ export default defineComponent({
       router.push("/jadwal-sidang/add");
     }
 
+    async function downloadPdf(item: any) {
+      Swal.fire({
+        title: "Sedang menyiapkan PDF...",
+        text: "Mohon tunggu sejenak, jadwal sidang sedang digenerate.",
+        allowOutsideClick: false,
+        showConfirmButton: false,
+        didOpen: () => {
+          Swal.showLoading();
+        },
+      });
+
+      try {
+        const res = await apiPdf(
+          `/jadwal-sidang/download-pdf/${item.id}`,
+          {},
+          { responseType: "blob" }
+        );
+        const blob = new Blob([res.data], { type: "application/pdf" });
+        const url = window.URL.createObjectURL(blob);
+        window.open(url, "_blank");
+        Swal.close();
+      } catch (error) {
+        Swal.close();
+        toast.error("Gagal mengunduh PDF jadwal sidang");
+      }
+    }
+
     let searchTimeout: ReturnType<typeof setTimeout> | null = null;
     watch(searchValue, () => {
       if (searchTimeout) clearTimeout(searchTimeout);
@@ -174,6 +201,7 @@ export default defineComponent({
       edit,
       remove,
       goAdd,
+      downloadPdf,
       goEditFromModal,
     };
   },
@@ -269,6 +297,13 @@ export default defineComponent({
         <template #item-action="item">
           <div class="btn-list">
             <button
+              class="btn btn-sm btn-icon btn-success-light btn-wave"
+              title="Download PDF"
+              @click="downloadPdf(item)"
+            >
+              <i class="ri-file-pdf-line"></i>
+            </button>
+            <button
               class="btn btn-sm btn-icon btn-info-light btn-wave"
               title="Lihat Peserta"
               @click="viewPeserta(item)"
@@ -327,18 +362,29 @@ export default defineComponent({
                 <thead class="table-light">
                   <tr>
                     <th style="width: 45px">No</th>
+                    <th>Jam / Ruang</th>
                     <th>NIM</th>
                     <th>Nama Mahasiswa</th>
                     <th>Prodi</th>
+                    <th>Tim Penguji</th>
                     <th>Judul Proposal Skripsi</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="(ms, idx) in pesertaList" :key="ms.id">
                     <td>{{ idx + 1 }}</td>
+                    <td>
+                      <div>{{ ms.jam || "-" }}</div>
+                      <small class="text-muted">Ruang {{ ms.ruang || "1" }}</small>
+                    </td>
                     <td>{{ ms.pengajuan_judul?.nim || "-" }}</td>
                     <td>{{ ms.pengajuan_judul?.nama_mhs || "-" }}</td>
                     <td>{{ ms.pengajuan_judul?.prodi_rel?.nama || ms.pengajuan_judul?.prodi || "-" }}</td>
+                    <td>
+                      <div><small><strong>KS:</strong> {{ ms.ketua_sidang || "-" }}</small></div>
+                      <div><small><strong>P1:</strong> {{ ms.penguji_1 || "-" }}</small></div>
+                      <div><small><strong>P2:</strong> {{ ms.penguji_2 || "-" }}</small></div>
+                    </td>
                     <td>{{ ms.pengajuan_judul?.judul_proposal_skripsi || "-" }}</td>
                   </tr>
                 </tbody>

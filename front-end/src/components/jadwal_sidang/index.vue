@@ -1,6 +1,19 @@
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import Multiselect from "vue-multiselect";
+import "vue-multiselect/dist/vue-multiselect.min.css";
+import { debounce } from "vuetify/lib/util/helpers.mjs";
 import { apiGet } from "../../services/api/request";
+
+interface PesertaDetail {
+  pengajuan_judul_id: number;
+  ketua_sidang: string;
+  penguji_1: string;
+  penguji_2: string;
+  jam: string;
+  tempat: string;
+  ruang: string;
+}
 
 const props = defineProps({
   modelValue: Object,
@@ -18,15 +31,98 @@ const props = defineProps({
 const form = reactive({
   id: "" as string | number,
   tgl_sidang: new Date().toISOString().slice(0, 10),
+  semester: "",
+  tempat: "",
   pengajuan_judul_ids: [] as number[],
 });
 
+const pesertaDetails = reactive<Record<number, PesertaDetail>>({});
 const listMahasiswa = ref<any[]>([]);
 const listProdi = ref<any[]>([]);
 const prodiFilter = ref("");
 const searchKeyword = ref("");
 const loadingMahasiswa = ref(false);
 const isLoadingData = ref(false);
+
+const optionsDosen = ref<string[]>([]);
+const loadingDosen = ref(false);
+
+function formatNamaDosen(dosen: any): string {
+  if (!dosen) return "";
+  if (typeof dosen === "string") return dosen;
+  if (dosen.nama_gelar) return dosen.nama_gelar;
+
+  const gelarDepan = (dosen.gelar_depan || "").trim();
+  const gelarBelakang = (dosen.gelar_belakang || "").trim();
+  let result = (dosen.nama || "").trim();
+
+  if (gelarDepan) {
+    const depanCheck = gelarDepan.replace(/\.+$/, "");
+    const regex = new RegExp(`^${depanCheck}(\\.|\\s)`, "i");
+    if (!regex.test(result)) {
+      result = `${gelarDepan} ${result}`;
+    }
+  }
+
+  if (gelarBelakang) {
+    const cleanGelarBelakang = gelarBelakang.replace(/^[,\s]+/, "");
+    const belakangNormalized = cleanGelarBelakang
+      .replace(/\./g, "")
+      .toLowerCase();
+    const resultNormalized = result.replace(/\./g, "").toLowerCase();
+    if (!resultNormalized.includes(belakangNormalized)) {
+      result = `${result.replace(/^[,\s]+|[,\s]+$/g, "")}, ${cleanGelarBelakang}`;
+    }
+  }
+
+  return result.trim();
+}
+
+const searchDosen = debounce(async (params: string) => {
+  const keyword = (params || "").trim();
+  if (!keyword) {
+    optionsDosen.value = [];
+    return;
+  }
+
+  try {
+    loadingDosen.value = true;
+    const response = await apiGet("/get-dosen", { search: keyword });
+    if (response.success) {
+      const list = response.data?.data || [];
+      optionsDosen.value = list
+        .map((d: any) => formatNamaDosen(d))
+        .filter((name: string) => Boolean(name));
+    }
+  } catch (error) {
+  } finally {
+    loadingDosen.value = false;
+  }
+}, 300);
+
+function addCustomDosen(newTag: string, id: number, field: "ketua_sidang" | "penguji_1" | "penguji_2") {
+  const clean = newTag.trim();
+  if (!clean) return;
+  if (!optionsDosen.value.includes(clean)) {
+    optionsDosen.value.push(clean);
+  }
+  ensurePesertaDetail(id);
+  pesertaDetails[id][field] = clean;
+}
+
+function ensurePesertaDetail(id: number) {
+  if (!pesertaDetails[id]) {
+    pesertaDetails[id] = {
+      pengajuan_judul_id: id,
+      ketua_sidang: "",
+      penguji_1: "",
+      penguji_2: "",
+      jam: "",
+      tempat: "",
+      ruang: "1",
+    };
+  }
+}
 
 const filteredMahasiswa = computed(() => {
   const kw = searchKeyword.value.trim().toLowerCase();
@@ -38,6 +134,42 @@ const filteredMahasiswa = computed(() => {
       String(item.nama_prodi || "").toLowerCase().includes(kw) ||
       String(item.dosen_penasehat || "").toLowerCase().includes(kw) ||
       String(item.judul_proposal_skripsi || "").toLowerCase().includes(kw)
+    );
+  });
+});
+
+const selectedMahasiswaList = computed(() => {
+  const byId = new Map<number, any>();
+  for (const item of listMahasiswa.value) {
+    byId.set(Number(item.id), item);
+  }
+  if (Array.isArray(props.modelValue?.mahasiswa_sidang)) {
+    for (const ms of props.modelValue.mahasiswa_sidang) {
+      const pj = ms.pengajuan_judul;
+      if (pj && !byId.has(Number(ms.pengajuan_judul_id))) {
+        byId.set(Number(ms.pengajuan_judul_id), {
+          id: Number(ms.pengajuan_judul_id),
+          nim: pj.nim,
+          nama_mhs: pj.nama_mhs,
+          nama_prodi: pj.prodi_rel?.nama || pj.prodi,
+          dosen_penasehat: pj.dosen_penasehat,
+          judul_proposal_skripsi: pj.judul_proposal_skripsi,
+        });
+      }
+    }
+  }
+
+  return form.pengajuan_judul_ids.map((id) => {
+    ensurePesertaDetail(id);
+    return (
+      byId.get(id) || {
+        id,
+        nim: "-",
+        nama_mhs: `Mahasiswa #${id}`,
+        nama_prodi: "-",
+        dosen_penasehat: "-",
+        judul_proposal_skripsi: "-",
+      }
     );
   });
 });
@@ -57,6 +189,7 @@ function toggleItem(id: number | string) {
   const numId = Number(id);
   const idx = form.pengajuan_judul_ids.indexOf(numId);
   if (idx === -1) {
+    ensurePesertaDetail(numId);
     form.pengajuan_judul_ids.push(numId);
   } else {
     form.pengajuan_judul_ids.splice(idx, 1);
@@ -67,6 +200,7 @@ function toggleAllVisible(event: Event) {
   const checked = (event.target as HTMLInputElement).checked;
   const visibleIds = filteredMahasiswa.value.map((item: any) => Number(item.id));
   if (checked) {
+    visibleIds.forEach((id) => ensurePesertaDetail(id));
     const merged = new Set([...form.pengajuan_judul_ids, ...visibleIds]);
     form.pengajuan_judul_ids = Array.from(merged);
   } else {
@@ -124,12 +258,32 @@ watch(
 
     form.id = val.id ?? "";
     form.tgl_sidang = String(val.tgl_sidang).slice(0, 10);
+    form.semester = val.semester ?? "";
+    form.tempat = val.tempat ?? "";
 
-    const existingIds = Array.isArray(val.mahasiswa_sidang)
-      ? val.mahasiswa_sidang
-          .map((ms: any) => Number(ms.pengajuan_judul_id))
-          .filter((id: number) => !isNaN(id))
-      : [];
+    const existingIds: number[] = [];
+    if (Array.isArray(val.mahasiswa_sidang)) {
+      for (const ms of val.mahasiswa_sidang) {
+        const pjId = Number(ms.pengajuan_judul_id);
+        if (!isNaN(pjId)) {
+          existingIds.push(pjId);
+          pesertaDetails[pjId] = {
+            pengajuan_judul_id: pjId,
+            ketua_sidang: ms.ketua_sidang ?? "",
+            penguji_1: ms.penguji_1 ?? "",
+            penguji_2: ms.penguji_2 ?? "",
+            jam: ms.jam ?? "",
+            tempat: ms.tempat ?? "",
+            ruang: ms.ruang ?? "1",
+          };
+          [ms.ketua_sidang, ms.penguji_1, ms.penguji_2].forEach((n) => {
+            if (n && !optionsDosen.value.includes(n)) {
+              optionsDosen.value.push(n);
+            }
+          });
+        }
+      }
+    }
     form.pengajuan_judul_ids = Array.from(new Set(existingIds));
 
     isLoadingData.value = false;
@@ -145,7 +299,23 @@ onMounted(() => {
 const emit = defineEmits(["submit"]);
 
 function submitForm() {
-  emit("submit", { ...form });
+  const peserta = form.pengajuan_judul_ids.map((id) => {
+    ensurePesertaDetail(id);
+    return {
+      pengajuan_judul_id: id,
+      ketua_sidang: pesertaDetails[id].ketua_sidang || null,
+      penguji_1: pesertaDetails[id].penguji_1 || null,
+      penguji_2: pesertaDetails[id].penguji_2 || null,
+      jam: pesertaDetails[id].jam || null,
+      tempat: pesertaDetails[id].tempat || null,
+      ruang: pesertaDetails[id].ruang || null,
+    };
+  });
+
+  emit("submit", {
+    ...form,
+    peserta,
+  });
 }
 </script>
 
@@ -164,7 +334,7 @@ function submitForm() {
           </div>
           <div class="card-body">
             <div class="row gy-3">
-              <div class="col-xl-4">
+              <div class="col-xl-3 col-md-6">
                 <label class="form-label">
                   Tanggal Sidang <span class="text-danger">*</span>
                 </label>
@@ -182,7 +352,31 @@ function submitForm() {
                 </div>
               </div>
 
-              <div class="col-xl-4" v-if="listProdi.length > 1">
+              <div class="col-xl-3 col-md-6">
+                <label class="form-label">Semester (untuk PDF) :</label>
+                <div v-if="isLoadingData" class="skeleton-input"></div>
+                <input
+                  v-else
+                  type="text"
+                  v-model="form.semester"
+                  class="form-control"
+                  placeholder="Contoh: GANJIL 2026/2027"
+                />
+              </div>
+
+              <div class="col-xl-3 col-md-6">
+                <label class="form-label">Tempat Sidang :</label>
+                <div v-if="isLoadingData" class="skeleton-input"></div>
+                <input
+                  v-else
+                  type="text"
+                  v-model="form.tempat"
+                  class="form-control"
+                  placeholder="Contoh: Mabna Abuya Hasan Baharun Lantai 5"
+                />
+              </div>
+
+              <div class="col-xl-3 col-md-6" v-if="listProdi.length > 1">
                 <label class="form-label">Filter Program Studi :</label>
                 <select class="form-select" v-model="prodiFilter">
                   <option value="">Semua Program Studi</option>
@@ -192,7 +386,7 @@ function submitForm() {
                 </select>
               </div>
 
-              <div class="col-xl-4" v-else-if="listProdi.length === 1">
+              <div class="col-xl-3 col-md-6" v-else-if="listProdi.length === 1">
                 <label class="form-label">Program Studi :</label>
                 <input
                   type="text"
@@ -238,7 +432,7 @@ function submitForm() {
                   Tidak ada data mahasiswa pengajuan judul yang tersedia.
                 </div>
 
-                <div v-else class="table-responsive border rounded" style="max-height: 460px; overflow-y: auto">
+                <div v-else class="table-responsive border rounded" style="max-height: 360px; overflow-y: auto">
                   <table class="table table-hover table-bordered table-sm align-middle mb-0">
                     <thead class="table-light sticky-top" style="z-index: 1">
                       <tr>
@@ -287,6 +481,99 @@ function submitForm() {
                 </div>
                 <div v-if="errors?.pengajuan_judul_ids" class="text-danger small mt-1">
                   {{ errors.pengajuan_judul_ids[0] }}
+                </div>
+              </div>
+
+              <!-- Input Tim Penguji & Sesi untuk Mahasiswa Terpilih -->
+              <div class="col-xl-12 mt-4" v-if="selectedMahasiswaList.length > 0">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <label class="form-label fw-semibold mb-0 text-primary">
+                    Pengaturan Ketua Sidang, Penguji 1, Penguji 2 & Sesi ({{ selectedMahasiswaList.length }} Mahasiswa) :
+                  </label>
+                  <small class="text-muted">Ketik nama dosen untuk mencari dari database dosen atau tambah manual</small>
+                </div>
+
+                <div class="table-responsive border rounded">
+                  <table class="table table-bordered table-sm align-middle mb-0">
+                    <thead class="table-light">
+                      <tr>
+                        <th style="width: 40px">No</th>
+                        <th style="min-width: 170px">Mahasiswa / NIM</th>
+                        <th style="width: 120px">Jam</th>
+                        <th style="width: 85px">Ruang</th>
+                        <th style="min-width: 220px">Ketua Sidang (KS)</th>
+                        <th style="min-width: 220px">Penguji 1</th>
+                        <th style="min-width: 220px">Penguji 2</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(mhs, idx) in selectedMahasiswaList" :key="mhs.id">
+                        <td class="text-center">{{ idx + 1 }}</td>
+                        <td>
+                          <div class="fw-semibold">{{ mhs.nama_mhs }}</div>
+                          <small class="text-muted">{{ mhs.nim }}</small>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            class="form-control form-control-sm"
+                            v-model="pesertaDetails[mhs.id].jam"
+                            placeholder="17.00-18.00"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            class="form-control form-control-sm"
+                            v-model="pesertaDetails[mhs.id].ruang"
+                            placeholder="1"
+                          />
+                        </td>
+                        <td>
+                          <Multiselect
+                            v-model="pesertaDetails[mhs.id].ketua_sidang"
+                            :options="optionsDosen"
+                            :searchable="true"
+                            :internal-search="false"
+                            :taggable="true"
+                            :loading="loadingDosen"
+                            tag-placeholder="Gunakan nama ini"
+                            placeholder="Cari / ketik Ketua Sidang"
+                            @search-change="searchDosen"
+                            @tag="(t: string) => addCustomDosen(t, mhs.id, 'ketua_sidang')"
+                          />
+                        </td>
+                        <td>
+                          <Multiselect
+                            v-model="pesertaDetails[mhs.id].penguji_1"
+                            :options="optionsDosen"
+                            :searchable="true"
+                            :internal-search="false"
+                            :taggable="true"
+                            :loading="loadingDosen"
+                            tag-placeholder="Gunakan nama ini"
+                            placeholder="Cari / ketik Penguji 1"
+                            @search-change="searchDosen"
+                            @tag="(t: string) => addCustomDosen(t, mhs.id, 'penguji_1')"
+                          />
+                        </td>
+                        <td>
+                          <Multiselect
+                            v-model="pesertaDetails[mhs.id].penguji_2"
+                            :options="optionsDosen"
+                            :searchable="true"
+                            :internal-search="false"
+                            :taggable="true"
+                            :loading="loadingDosen"
+                            tag-placeholder="Gunakan nama ini"
+                            placeholder="Cari / ketik Penguji 2"
+                            @search-change="searchDosen"
+                            @tag="(t: string) => addCustomDosen(t, mhs.id, 'penguji_2')"
+                          />
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
