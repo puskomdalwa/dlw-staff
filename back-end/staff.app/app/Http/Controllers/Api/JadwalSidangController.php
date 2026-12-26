@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\UploudSuratToDrive;
 use App\Models\DaftarSidangSkripsi;
 use App\Models\JadwalSidang;
 use App\Models\MahasiswaSidang;
 use App\Models\PengajuanJudul;
 use App\Models\Prodi;
+use App\Services\GoogleDrive;
 use App\Services\SuratService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
@@ -175,12 +177,15 @@ class JadwalSidangController extends Controller
             }
 
             $validated = $validator->validated();
+            $user = Auth::user();
+            $loginProdi = $user?->prodi ?: ($user?->prodi_id ? Prodi::find($user->prodi_id) : null);
 
             $jadwal = DB::transaction(function () use ($validated) {
                 $jadwal = JadwalSidang::create([
                     'tgl_sidang' => $validated['tgl_sidang'],
                     'semester'   => $validated['semester'] ?? null,
                     'tempat'     => $validated['tempat'] ?? null,
+                    'status'     => 'pending',
                 ]);
 
                 $pesertaMap = $this->normalizePesertaPayload($validated);
@@ -201,8 +206,24 @@ class JadwalSidangController extends Controller
                     );
                 }
 
-                return $jadwal->load('mahasiswaSidang.pengajuanJudul');
+                return $jadwal;
             });
+
+            $pdfInfo = $this->generateAndSavePdf($jadwal, $loginProdi, $user);
+            $jadwal->update(['local_path' => $pdfInfo['path']]);
+
+            try {
+                UploudSuratToDrive::dispatch(
+                    $jadwal->id,
+                    'Jadwal Sidang',
+                    $pdfInfo['prodiName'],
+                    JadwalSidang::class
+                );
+            } catch (\Throwable $driveEx) {
+                Log::warning('Dispatch UploudSuratToDrive JadwalSidang store gagal: ' . $driveEx->getMessage());
+            }
+
+            $jadwal->load('mahasiswaSidang.pengajuanJudul');
 
             return response()->json([
                 'status'  => true,
@@ -292,11 +313,17 @@ class JadwalSidangController extends Controller
             $user = Auth::user();
             $loginProdi = $user?->prodi ?: ($user?->prodi_id ? Prodi::find($user->prodi_id) : null);
 
+            $oldDriveFileId = $jadwal->drive_file_id;
+            $oldLocalPath = $jadwal->local_path;
+
             DB::transaction(function () use ($jadwal, $validated, $request, $loginProdi, $user) {
                 $jadwal->update([
-                    'tgl_sidang' => $validated['tgl_sidang'],
-                    'semester'   => $validated['semester'] ?? $jadwal->semester,
-                    'tempat'     => $validated['tempat'] ?? $jadwal->tempat,
+                    'tgl_sidang'    => $validated['tgl_sidang'],
+                    'semester'      => $validated['semester'] ?? $jadwal->semester,
+                    'tempat'        => $validated['tempat'] ?? $jadwal->tempat,
+                    'drive_file_id' => null,
+                    'drive_link'    => null,
+                    'status'        => 'pending',
                 ]);
 
                 if ($request->has('peserta') || $request->has('pengajuan_judul_ids')) {
@@ -335,6 +362,32 @@ class JadwalSidangController extends Controller
                 }
             });
 
+            if (!empty($oldDriveFileId)) {
+                try {
+                    GoogleDrive::deleteFile($oldDriveFileId);
+                } catch (\Throwable $driveDelEx) {
+                    Log::warning('Hapus file Drive lama JadwalSidang gagal: ' . $driveDelEx->getMessage());
+                }
+            }
+            if (!empty($oldLocalPath) && file_exists($oldLocalPath)) {
+                @unlink($oldLocalPath);
+            }
+
+            $jadwal->refresh();
+            $pdfInfo = $this->generateAndSavePdf($jadwal, $loginProdi, $user);
+            $jadwal->update(['local_path' => $pdfInfo['path']]);
+
+            try {
+                UploudSuratToDrive::dispatch(
+                    $jadwal->id,
+                    'Jadwal Sidang',
+                    $pdfInfo['prodiName'],
+                    JadwalSidang::class
+                );
+            } catch (\Throwable $driveEx) {
+                Log::warning('Dispatch UploudSuratToDrive JadwalSidang update gagal: ' . $driveEx->getMessage());
+            }
+
             return $this->show($jadwal->id);
         } catch (\Throwable $th) {
             Log::error($th);
@@ -354,6 +407,17 @@ class JadwalSidangController extends Controller
                     'status'  => false,
                     'message' => 'Jadwal sidang tidak ditemukan',
                 ], 404);
+            }
+
+            if (!empty($jadwal->drive_file_id)) {
+                try {
+                    GoogleDrive::deleteFile($jadwal->drive_file_id);
+                } catch (\Throwable $driveDelEx) {
+                    Log::warning('Hapus file Drive JadwalSidang destroy gagal: ' . $driveDelEx->getMessage());
+                }
+            }
+            if (!empty($jadwal->local_path) && file_exists($jadwal->local_path)) {
+                @unlink($jadwal->local_path);
             }
 
             $jadwal->mahasiswaSidang()->delete();
@@ -378,20 +442,7 @@ class JadwalSidangController extends Controller
             $user = Auth::user();
             $loginProdi = $user?->prodi ?: ($user?->prodi_id ? Prodi::find($user->prodi_id) : null);
 
-            $jadwal = JadwalSidang::with([
-                'mahasiswaSidang' => function ($q) use ($loginProdi, $user) {
-                    if ($loginProdi || (strtolower($user?->level?->nama ?? '') !== 'admin' && in_array($user?->jenis_kelamin, ['L', 'P'], true))) {
-                        $q->whereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user) {
-                            $this->applyProdiScope($pj, $loginProdi);
-                            $this->applyGenderScope($pj, $user);
-                        });
-                    }
-                    $q->with('pengajuanJudul.prodiRel')
-                      ->orderByRaw("COALESCE(ruang, '1') asc")
-                      ->orderByRaw("COALESCE(jam, '') asc")
-                      ->orderBy('id', 'asc');
-                },
-            ])->find($id);
+            $jadwal = JadwalSidang::find($id);
 
             if (!$jadwal) {
                 return response()->json([
@@ -400,112 +451,14 @@ class JadwalSidangController extends Controller
                 ], 404);
             }
 
-            $kopPath = base_path('../public_html/img/kop.jpg');
-            $kopBase64 = SuratService::getBase64Image($kopPath);
-
-            $tglCarbon = Carbon::parse($jadwal->tgl_sidang)->locale('id');
-            $hariList = [
-                'Sunday'    => 'Ahad',
-                'Monday'    => 'Senin',
-                'Tuesday'   => 'Selasa',
-                'Wednesday' => 'Rabu',
-                'Thursday'  => 'Kamis',
-                'Friday'    => 'Jumat',
-                'Saturday'  => 'Sabtu',
-            ];
-            $hari = $hariList[$tglCarbon->format('l')] ?? $tglCarbon->translatedFormat('l');
-            $hariTanggal = $hari . ', ' . SuratService::formatTanggalIndonesian($jadwal->tgl_sidang);
-
-            $semester = $jadwal->semester;
-            if (empty($semester)) {
-                $month = (int) $tglCarbon->format('n');
-                $year = (int) $tglCarbon->format('Y');
-                if ($month >= 8) {
-                    $semester = 'GANJIL ' . $year . '/' . ($year + 1);
-                } elseif ($month === 1) {
-                    $semester = 'GANJIL ' . ($year - 1) . '/' . $year;
-                } else {
-                    $semester = 'GENAP ' . ($year - 1) . '/' . $year;
-                }
+            if (empty($jadwal->local_path) || !file_exists($jadwal->local_path)) {
+                $pdfInfo = $this->generateAndSavePdf($jadwal, $loginProdi, $user);
+                $jadwal->update(['local_path' => $pdfInfo['path']]);
             }
 
-            // Tentukan Fakultas & Prodi untuk header PDF
-            $firstProdi = $loginProdi ?: ($jadwal->mahasiswaSidang->first()?->pengajuanJudul?->prodiRel);
-            $fakultasProdiTitle = '';
-            if ($firstProdi) {
-                $fak = DB::table('fakultas_prodi')
-                    ->join('fakultas', 'fakultas.id', '=', 'fakultas_prodi.fakultas_id')
-                    ->where('fakultas_prodi.prodi_id', $firstProdi->id)
-                    ->select('fakultas.nama')
-                    ->first();
-                $fakNama = $fak ? ('FAKULTAS ' . preg_replace('/^fakultas\s+/i', '', trim($fak->nama))) : '';
-                $prodiNama = 'PROGRAM STUDI ' . trim($firstProdi->nama);
-                $fakultasProdiTitle = trim($fakNama . ' ' . $prodiNama);
-            }
+            $fileName = basename($jadwal->local_path);
 
-            // Ambil data pembimbing1/pembimbing2 dari daftar_sidang_skripsi berdasarkan NIM
-            $nims = $jadwal->mahasiswaSidang
-                ->map(fn ($ms) => $ms->pengajuanJudul?->nim)
-                ->filter()
-                ->unique()
-                ->values()
-                ->all();
-
-            $daftarSidangByNim = collect();
-            if (!empty($nims)) {
-                $daftarSidangByNim = DaftarSidangSkripsi::whereIn('nim', $nims)
-                    ->orderBy('id', 'desc')
-                    ->get()
-                    ->unique('nim')
-                    ->keyBy('nim');
-            }
-
-            // Kelompokkan berdasarkan tempat + ruang
-            $groupsMap = [];
-            foreach ($jadwal->mahasiswaSidang as $ms) {
-                $pj = $ms->pengajuanJudul;
-                if (!$pj) {
-                    continue;
-                }
-
-                $dss = $daftarSidangByNim->get($pj->nim);
-                $tempat = trim((string) ($ms->tempat ?: ($jadwal->tempat ?: '')));
-                $ruang = trim((string) ($ms->ruang ?: '1'));
-                $groupKey = $tempat . '||' . $ruang;
-
-                if (!isset($groupsMap[$groupKey])) {
-                    $groupsMap[$groupKey] = [
-                        'tempat' => $tempat,
-                        'ruang'  => $ruang,
-                        'rows'   => [],
-                    ];
-                }
-
-                $groupsMap[$groupKey]['rows'][] = [
-                    'jam'       => $ms->jam ?: '',
-                    'nama'      => $pj->nama_mhs,
-                    'nim'       => $pj->nim,
-                    'no_hp'     => $dss?->no_hp ?? $dss?->no_wa ?? '',
-                    'p1'        => $dss?->pembimbing1 ?: ($pj->dosen_penasehat ?: ''),
-                    'p2'        => $dss?->pembimbing2 ?: '',
-                    'ks'        => $ms->ketua_sidang ?: '',
-                    'penguji_1' => $ms->penguji_1 ?: '',
-                    'penguji_2' => $ms->penguji_2 ?: '',
-                    'judul'     => $dss?->judul_skripsi ?: $pj->judul_proposal_skripsi,
-                ];
-            }
-
-            $pdf = Pdf::loadView('pdf.jadwal_sidang', [
-                'kopBase64'          => $kopBase64,
-                'semester'           => $semester,
-                'fakultasProdiTitle' => $fakultasProdiTitle,
-                'hariTanggal'        => $hariTanggal,
-                'groups'             => array_values($groupsMap),
-            ])->setPaper('a4', 'landscape');
-
-            $fileName = 'jadwal_sidang_' . Carbon::parse($jadwal->tgl_sidang)->format('Y-m-d') . '.pdf';
-
-            return response($pdf->output(), 200, [
+            return response()->file($jadwal->local_path, [
                 'Content-Type'        => 'application/pdf',
                 'Content-Disposition' => 'inline; filename="' . $fileName . '"',
             ]);
@@ -513,9 +466,140 @@ class JadwalSidangController extends Controller
             Log::error('JadwalSidang downloadPdf error: ' . $th->getMessage(), ['exception' => $th]);
             return response()->json([
                 'status'  => false,
-                'message' => 'Gagal generate PDF jadwal sidang: ' . $th->getMessage(),
+                'message' => 'Gagal download PDF jadwal sidang: ' . $th->getMessage(),
             ], 500);
         }
+    }
+
+    private function generateAndSavePdf(JadwalSidang $jadwal, ?Prodi $loginProdi, $user): array
+    {
+        $jadwal->load([
+            'mahasiswaSidang' => function ($q) use ($loginProdi, $user) {
+                if ($loginProdi || (strtolower($user?->level?->nama ?? '') !== 'admin' && in_array($user?->jenis_kelamin, ['L', 'P'], true))) {
+                    $q->whereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user) {
+                        $this->applyProdiScope($pj, $loginProdi);
+                        $this->applyGenderScope($pj, $user);
+                    });
+                }
+                $q->with('pengajuanJudul.prodiRel')
+                  ->orderByRaw("COALESCE(ruang, '1') asc")
+                  ->orderByRaw("COALESCE(jam, '') asc")
+                  ->orderBy('id', 'asc');
+            },
+        ]);
+
+        $kopPath = base_path('../public_html/img/kop.jpg');
+        $kopBase64 = SuratService::getBase64Image($kopPath);
+
+        $tglCarbon = Carbon::parse($jadwal->tgl_sidang)->locale('id');
+        $hariList = [
+            'Sunday'    => 'Ahad',
+            'Monday'    => 'Senin',
+            'Tuesday'   => 'Selasa',
+            'Wednesday' => 'Rabu',
+            'Thursday'  => 'Kamis',
+            'Friday'    => 'Jumat',
+            'Saturday'  => 'Sabtu',
+        ];
+        $hari = $hariList[$tglCarbon->format('l')] ?? $tglCarbon->translatedFormat('l');
+        $hariTanggal = $hari . ', ' . SuratService::formatTanggalIndonesian($jadwal->tgl_sidang);
+
+        $semester = $jadwal->semester;
+        if (empty($semester)) {
+            $month = (int) $tglCarbon->format('n');
+            $year = (int) $tglCarbon->format('Y');
+            if ($month >= 8) {
+                $semester = 'GANJIL ' . $year . '/' . ($year + 1);
+            } elseif ($month === 1) {
+                $semester = 'GANJIL ' . ($year - 1) . '/' . $year;
+            } else {
+                $semester = 'GENAP ' . ($year - 1) . '/' . $year;
+            }
+        }
+
+        $firstProdi = $loginProdi ?: ($jadwal->mahasiswaSidang->first()?->pengajuanJudul?->prodiRel);
+        $fakultasProdiTitle = '';
+        if ($firstProdi) {
+            $fak = DB::table('fakultas_prodi')
+                ->join('fakultas', 'fakultas.id', '=', 'fakultas_prodi.fakultas_id')
+                ->where('fakultas_prodi.prodi_id', $firstProdi->id)
+                ->select('fakultas.nama')
+                ->first();
+            $fakNama = $fak ? ('FAKULTAS ' . preg_replace('/^fakultas\s+/i', '', trim($fak->nama))) : '';
+            $prodiNama = 'PROGRAM STUDI ' . trim($firstProdi->nama);
+            $fakultasProdiTitle = trim($fakNama . ' ' . $prodiNama);
+        }
+
+        $nims = $jadwal->mahasiswaSidang
+            ->map(fn ($ms) => $ms->pengajuanJudul?->nim)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $daftarSidangByNim = collect();
+        if (!empty($nims)) {
+            $daftarSidangByNim = DaftarSidangSkripsi::whereIn('nim', $nims)
+                ->orderBy('id', 'desc')
+                ->get()
+                ->unique('nim')
+                ->keyBy('nim');
+        }
+
+        $groupsMap = [];
+        foreach ($jadwal->mahasiswaSidang as $ms) {
+            $pj = $ms->pengajuanJudul;
+            if (!$pj) {
+                continue;
+            }
+
+            $dss = $daftarSidangByNim->get($pj->nim);
+            $tempat = trim((string) ($ms->tempat ?: ($jadwal->tempat ?: '')));
+            $ruang = trim((string) ($ms->ruang ?: '1'));
+            $groupKey = $tempat . '||' . $ruang;
+
+            if (!isset($groupsMap[$groupKey])) {
+                $groupsMap[$groupKey] = [
+                    'tempat' => $tempat,
+                    'ruang'  => $ruang,
+                    'rows'   => [],
+                ];
+            }
+
+            $groupsMap[$groupKey]['rows'][] = [
+                'jam'       => $ms->jam ?: '',
+                'nama'      => $pj->nama_mhs,
+                'nim'       => $pj->nim,
+                'no_hp'     => $dss?->no_hp ?? $dss?->no_wa ?? '',
+                'p1'        => $dss?->pembimbing1 ?: ($pj->dosen_penasehat ?: ''),
+                'p2'        => $dss?->pembimbing2 ?: '',
+                'ks'        => $ms->ketua_sidang ?: '',
+                'penguji_1' => $ms->penguji_1 ?: '',
+                'penguji_2' => $ms->penguji_2 ?: '',
+                'judul'     => $dss?->judul_skripsi ?: $pj->judul_proposal_skripsi,
+            ];
+        }
+
+        $pdf = Pdf::loadView('pdf.jadwal_sidang', [
+            'kopBase64'          => $kopBase64,
+            'semester'           => $semester,
+            'fakultasProdiTitle' => $fakultasProdiTitle,
+            'hariTanggal'        => $hariTanggal,
+            'groups'             => array_values($groupsMap),
+        ])->setPaper('a4', 'landscape');
+
+        $prodiName = $loginProdi?->nama ?? ($firstProdi?->nama ?? 'UMUM');
+        $directory = SuratService::resolvePdfDirectory($prodiName, 'JadwalSidangController');
+        $safeDate = SuratService::sanitizeFileSegment((string) $jadwal->tgl_sidang, (string) $jadwal->id);
+        $fileName = 'jadwal_sidang_' . $safeDate . '_' . uniqid() . '.pdf';
+        $path = $directory . $fileName;
+
+        $pdf->save($path);
+
+        return [
+            'path'      => $path,
+            'prodiName' => $prodiName,
+        ];
     }
 
     private function normalizePesertaPayload(array $validated): array
