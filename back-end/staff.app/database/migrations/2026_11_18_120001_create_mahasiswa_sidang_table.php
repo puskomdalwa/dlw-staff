@@ -11,18 +11,20 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('mahasiswa_sidang', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('jadwal_sidang_id')
-                ->constrained('jadwal_sidang')
-                ->onDelete('cascade');
-            $table->foreignId('pengajuan_judul_id')
-                ->constrained('pengajuan_judul')
-                ->onDelete('cascade');
-            $table->timestamps();
+        if (!Schema::hasTable('mahasiswa_sidang')) {
+            Schema::create('mahasiswa_sidang', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('jadwal_sidang_id')
+                    ->constrained('jadwal_sidang')
+                    ->onDelete('cascade');
+                $table->foreignId('pengajuan_judul_id')
+                    ->constrained('pengajuan_judul')
+                    ->onDelete('cascade');
+                $table->timestamps();
 
-            $table->unique(['jadwal_sidang_id', 'pengajuan_judul_id'], 'mahasiswa_sidang_unique');
-        });
+                $table->unique(['jadwal_sidang_id', 'pengajuan_judul_id'], 'mahasiswa_sidang_unique');
+            });
+        }
     }
 
     /**
