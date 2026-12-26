@@ -21,9 +21,10 @@
         }
 
         .kop img {
-            width: 82%;
-            max-height: 105px;
-            object-fit: contain;
+            width: 96%;
+            height: auto;
+            display: block;
+            margin: 0 auto;
         }
 
         .title-block {
