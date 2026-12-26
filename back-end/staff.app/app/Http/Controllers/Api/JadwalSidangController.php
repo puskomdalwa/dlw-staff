@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class JadwalSidangController extends Controller
 {
@@ -153,7 +154,7 @@ class JadwalSidangController extends Controller
 
         try {
             $validator = Validator::make($request->all(), [
-                'tgl_sidang'                     => 'required|date',
+                'tgl_sidang'                     => 'required|date|unique:jadwal_sidang,tgl_sidang',
                 'semester'                       => 'nullable|string|max:100',
                 'tempat'                         => 'nullable|string|max:255',
                 'pengajuan_judul_ids'            => 'nullable|array',
@@ -166,6 +167,8 @@ class JadwalSidangController extends Controller
                 'peserta.*.jam'                  => 'nullable|string|max:50',
                 'peserta.*.tempat'               => 'nullable|string|max:255',
                 'peserta.*.ruang'                => 'nullable|string|max:50',
+            ], [
+                'tgl_sidang.unique' => 'Tanggal sidang sudah digunakan pada jadwal lain.',
             ]);
 
             if ($validator->fails()) {
@@ -286,7 +289,7 @@ class JadwalSidangController extends Controller
             }
 
             $validator = Validator::make($request->all(), [
-                'tgl_sidang'                     => 'required|date',
+                'tgl_sidang'                     => ['required', 'date', Rule::unique('jadwal_sidang', 'tgl_sidang')->ignore($id)],
                 'semester'                       => 'nullable|string|max:100',
                 'tempat'                         => 'nullable|string|max:255',
                 'pengajuan_judul_ids'            => 'nullable|array',
@@ -299,6 +302,8 @@ class JadwalSidangController extends Controller
                 'peserta.*.jam'                  => 'nullable|string|max:50',
                 'peserta.*.tempat'               => 'nullable|string|max:255',
                 'peserta.*.ruang'                => 'nullable|string|max:50',
+            ], [
+                'tgl_sidang.unique' => 'Tanggal sidang sudah digunakan pada jadwal lain.',
             ]);
 
             if ($validator->fails()) {
