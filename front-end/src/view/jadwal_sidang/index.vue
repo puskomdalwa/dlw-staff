@@ -27,6 +27,7 @@ export default defineComponent({
       { text: "No", value: "no", sortable: false },
       { text: "Tanggal Sidang", value: "tgl_sidang", sortable: true },
       { text: "Jumlah Mahasiswa", value: "mahasiswa_sidang_count", sortable: true },
+      { text: "URL", value: "drive_link", sortable: false },
       { text: "Action", value: "action", sortable: false },
     ];
 
@@ -292,6 +293,24 @@ export default defineComponent({
             <i class="ri-group-line me-1"></i>
             {{ item.mahasiswa_sidang_count ?? 0 }} Mahasiswa
           </button>
+        </template>
+
+        <template #item-drive_link="item">
+          <a
+            v-if="item.drive_link"
+            :href="item.drive_link"
+            target="_blank"
+            class="badge bg-success-transparent text-success text-decoration-none"
+          >
+            <i class="ri-google-drive-line me-1"></i> Lihat Drive
+          </a>
+          <span
+            v-else
+            class="badge"
+            :class="item.status === 'failed' ? 'bg-danger-transparent text-danger' : 'bg-warning-transparent text-warning'"
+          >
+            {{ item.status || 'pending' }}
+          </span>
         </template>
 
         <template #item-action="item">
