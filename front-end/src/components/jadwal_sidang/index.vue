@@ -493,7 +493,7 @@ function submitForm() {
                   <small class="text-muted">Ketik nama dosen untuk mencari dari database dosen atau tambah manual</small>
                 </div>
 
-                <div class="table-responsive border rounded">
+                <div class="border rounded penguji-table-wrap">
                   <table class="table table-bordered table-sm align-middle mb-0">
                     <thead class="table-light">
                       <tr>
@@ -537,6 +537,7 @@ function submitForm() {
                             :internal-search="false"
                             :taggable="true"
                             :loading="loadingDosen"
+                            open-direction="bottom"
                             tag-placeholder="Gunakan nama ini"
                             placeholder="Cari / ketik Ketua Sidang"
                             @search-change="searchDosen"
@@ -551,6 +552,7 @@ function submitForm() {
                             :internal-search="false"
                             :taggable="true"
                             :loading="loadingDosen"
+                            open-direction="bottom"
                             tag-placeholder="Gunakan nama ini"
                             placeholder="Cari / ketik Penguji 1"
                             @search-change="searchDosen"
@@ -565,6 +567,7 @@ function submitForm() {
                             :internal-search="false"
                             :taggable="true"
                             :loading="loadingDosen"
+                            open-direction="bottom"
                             tag-placeholder="Gunakan nama ini"
                             placeholder="Cari / ketik Penguji 2"
                             @search-change="searchDosen"
@@ -600,6 +603,20 @@ function submitForm() {
 </template>
 
 <style scoped>
+.penguji-table-wrap {
+  overflow: visible;
+}
+
+:deep(.multiselect--active) {
+  position: relative;
+  z-index: 9999 !important;
+}
+
+:deep(.multiselect__content-wrapper) {
+  z-index: 9999 !important;
+  min-width: 260px;
+}
+
 .skeleton-input {
   height: 38px;
   background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
