@@ -6,7 +6,7 @@ import { debounce } from "vuetify/lib/util/helpers.mjs";
 import { apiGet } from "../../services/api/request";
 
 interface PesertaDetail {
-  pengajuan_judul_id: number;
+  daftar_sidang_skripsi_id: number;
   ketua_sidang: string;
   penguji_1: string;
   penguji_2: string;
@@ -113,7 +113,7 @@ function addCustomDosen(newTag: string, id: number, field: "ketua_sidang" | "pen
 function ensurePesertaDetail(id: number) {
   if (!pesertaDetails[id]) {
     pesertaDetails[id] = {
-      pengajuan_judul_id: id,
+      daftar_sidang_skripsi_id: id,
       ketua_sidang: "",
       penguji_1: "",
       penguji_2: "",
@@ -145,15 +145,17 @@ const selectedMahasiswaList = computed(() => {
   }
   if (Array.isArray(props.modelValue?.mahasiswa_sidang)) {
     for (const ms of props.modelValue.mahasiswa_sidang) {
-      const pj = ms.pengajuan_judul;
-      if (pj && !byId.has(Number(ms.pengajuan_judul_id))) {
-        byId.set(Number(ms.pengajuan_judul_id), {
-          id: Number(ms.pengajuan_judul_id),
-          nim: pj.nim,
-          nama_mhs: pj.nama_mhs,
-          nama_prodi: pj.prodi_rel?.nama || pj.prodi,
-          dosen_penasehat: pj.dosen_penasehat,
-          judul_proposal_skripsi: pj.judul_proposal_skripsi,
+      const mhsId = Number(ms.daftar_sidang_skripsi_id ?? ms.pengajuan_judul_id);
+      const src = ms.daftar_sidang_skripsi || ms.pengajuan_judul;
+      if (src && !byId.has(mhsId)) {
+        byId.set(mhsId, {
+          id: mhsId,
+          nim: src.nim,
+          nama_mhs: src.nama || src.nama_mhs,
+          nama_prodi: src.prodi_rel?.nama || src.prodi,
+          pembimbing1: src.pembimbing1 || src.dosen_penasehat,
+          pembimbing2: src.pembimbing2 || "",
+          judul_proposal_skripsi: src.judul_skripsi || src.judul_proposal_skripsi,
         });
       }
     }
@@ -264,11 +266,11 @@ watch(
     const existingIds: number[] = [];
     if (Array.isArray(val.mahasiswa_sidang)) {
       for (const ms of val.mahasiswa_sidang) {
-        const pjId = Number(ms.pengajuan_judul_id);
-        if (!isNaN(pjId)) {
-          existingIds.push(pjId);
-          pesertaDetails[pjId] = {
-            pengajuan_judul_id: pjId,
+        const mhsId = Number(ms.daftar_sidang_skripsi_id ?? ms.pengajuan_judul_id);
+        if (!isNaN(mhsId) && mhsId > 0) {
+          existingIds.push(mhsId);
+          pesertaDetails[mhsId] = {
+            daftar_sidang_skripsi_id: mhsId,
             ketua_sidang: ms.ketua_sidang ?? "",
             penguji_1: ms.penguji_1 ?? "",
             penguji_2: ms.penguji_2 ?? "",
@@ -302,7 +304,7 @@ function submitForm() {
   const peserta = form.pengajuan_judul_ids.map((id) => {
     ensurePesertaDetail(id);
     return {
-      pengajuan_judul_id: id,
+      daftar_sidang_skripsi_id: id,
       ketua_sidang: pesertaDetails[id].ketua_sidang || null,
       penguji_1: pesertaDetails[id].penguji_1 || null,
       penguji_2: pesertaDetails[id].penguji_2 || null,
@@ -313,7 +315,11 @@ function submitForm() {
   });
 
   emit("submit", {
-    ...form,
+    id: form.id,
+    tgl_sidang: form.tgl_sidang,
+    semester: form.semester,
+    tempat: form.tempat,
+    daftar_sidang_skripsi_ids: [...form.pengajuan_judul_ids],
     peserta,
   });
 }
@@ -415,7 +421,7 @@ function submitForm() {
               <div class="col-xl-12 mt-3">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                   <label class="form-label fw-semibold mb-0">
-                    Daftar Mahasiswa (Pengajuan Judul) — Centang Mahasiswa yang Akan Sidang :
+                    Daftar Mahasiswa (Daftar Sidang Skripsi) — Centang Mahasiswa yang Akan Sidang :
                   </label>
                   <small class="text-muted">
                     Menampilkan {{ filteredMahasiswa.length }} dari {{ listMahasiswa.length }} data
@@ -429,7 +435,7 @@ function submitForm() {
                 </div>
 
                 <div v-else-if="filteredMahasiswa.length === 0" class="text-center text-muted py-4 border rounded">
-                  Tidak ada data mahasiswa pengajuan judul yang tersedia.
+                  Tidak ada data mahasiswa daftar sidang skripsi yang tersedia.
                 </div>
 
                 <div v-else class="table-responsive border rounded" style="max-height: 360px; overflow-y: auto">
@@ -449,8 +455,8 @@ function submitForm() {
                         <th>NIM</th>
                         <th>Nama Mahasiswa</th>
                         <th>Program Studi</th>
-                        <th>Dosen Penasehat</th>
-                        <th>Judul Proposal Skripsi</th>
+                        <th>Pembimbing</th>
+                        <th>Judul Skripsi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -471,10 +477,13 @@ function submitForm() {
                         </td>
                         <td>{{ idx + 1 }}</td>
                         <td class="text-nowrap">{{ mhs.nim }}</td>
-                        <td class="fw-medium">{{ mhs.nama_mhs }}</td>
+                        <td class="fw-medium">{{ mhs.nama_mhs || mhs.nama }}</td>
                         <td>{{ mhs.nama_prodi || "-" }}</td>
-                        <td>{{ mhs.dosen_penasehat || "-" }}</td>
-                        <td style="min-width: 240px">{{ mhs.judul_proposal_skripsi }}</td>
+                        <td>
+                          <div><small><strong>P1:</strong> {{ mhs.pembimbing1 || mhs.dosen_penasehat || "-" }}</small></div>
+                          <div v-if="mhs.pembimbing2"><small><strong>P2:</strong> {{ mhs.pembimbing2 }}</small></div>
+                        </td>
+                        <td style="min-width: 240px">{{ mhs.judul_skripsi || mhs.judul_proposal_skripsi }}</td>
                       </tr>
                     </tbody>
                   </table>

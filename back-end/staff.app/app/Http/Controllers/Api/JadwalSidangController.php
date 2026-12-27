@@ -22,22 +22,22 @@ use Illuminate\Validation\Rule;
 
 class JadwalSidangController extends Controller
 {
-    private function applyProdiScope($query, ?Prodi $loginProdi, $prodiId = null): void
+    private function applyProdiScope($query, ?Prodi $loginProdi, $prodiId = null, string $table = 'pengajuan_judul'): void
     {
         $targetProdi = $loginProdi ?: ($prodiId ? Prodi::find($prodiId) : null);
         if (!$targetProdi && empty($prodiId)) {
             return;
         }
 
-        $query->where(function ($q) use ($targetProdi, $prodiId) {
+        $query->where(function ($q) use ($targetProdi, $prodiId, $table) {
             if ($targetProdi) {
-                $q->where('pengajuan_judul.prodi_id', $targetProdi->id)
-                  ->orWhere('pengajuan_judul.prodi', $targetProdi->nama)
-                  ->orWhere('pengajuan_judul.prodi', $targetProdi->alias)
-                  ->orWhereRaw('LOWER(TRIM(pengajuan_judul.prodi)) = ?', [strtolower(trim($targetProdi->nama))])
-                  ->orWhereRaw('LOWER(TRIM(pengajuan_judul.prodi)) = ?', [strtolower(trim($targetProdi->alias))]);
+                $q->where("{$table}.prodi_id", $targetProdi->id)
+                  ->orWhere("{$table}.prodi", $targetProdi->nama)
+                  ->orWhere("{$table}.prodi", $targetProdi->alias)
+                  ->orWhereRaw("LOWER(TRIM({$table}.prodi)) = ?", [strtolower(trim($targetProdi->nama))])
+                  ->orWhereRaw("LOWER(TRIM({$table}.prodi)) = ?", [strtolower(trim($targetProdi->alias))]);
             } elseif (!empty($prodiId)) {
-                $q->where('pengajuan_judul.prodi_id', $prodiId);
+                $q->where("{$table}.prodi_id", $prodiId);
             }
         });
     }
@@ -56,44 +56,75 @@ class JadwalSidangController extends Controller
         }
     }
 
+    private function scopeMahasiswaSidangByUser($query, ?Prodi $loginProdi, $user): void
+    {
+        $hasGenderFilter = strtolower($user?->level?->nama ?? '') !== 'admin'
+            && in_array($user?->jenis_kelamin, ['L', 'P'], true);
+
+        if (!$loginProdi && !$hasGenderFilter) {
+            return;
+        }
+
+        $query->where(function ($outer) use ($loginProdi, $user, $hasGenderFilter) {
+            if ($loginProdi) {
+                $outer->whereHas('daftarSidangSkripsi', function ($dss) use ($loginProdi) {
+                    $this->applyProdiScope($dss, $loginProdi, null, 'daftar_sidang_skripsi');
+                });
+            }
+            $outer->orWhereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user, $hasGenderFilter) {
+                if ($loginProdi) {
+                    $this->applyProdiScope($pj, $loginProdi, null, 'pengajuan_judul');
+                }
+                if ($hasGenderFilter) {
+                    $this->applyGenderScope($pj, $user);
+                }
+            });
+        });
+    }
+
     public function getMahasiswa(Request $request)
     {
         $user = Auth::user();
         $loginProdi = $user?->prodi ?: ($user?->prodi_id ? Prodi::find($user->prodi_id) : null);
 
-        $query = PengajuanJudul::leftJoin('prodi', 'prodi.id', '=', 'pengajuan_judul.prodi_id')
+        $query = DaftarSidangSkripsi::leftJoin('prodi', 'prodi.id', '=', 'daftar_sidang_skripsi.prodi_id')
             ->select(
-                'pengajuan_judul.id',
-                'pengajuan_judul.nim',
-                'pengajuan_judul.nama_mhs',
-                'pengajuan_judul.prodi_id',
-                'pengajuan_judul.judul_proposal_skripsi',
-                'pengajuan_judul.dosen_penasehat',
-                'pengajuan_judul.jenis_kelamin',
-                DB::raw('COALESCE(prodi.nama, pengajuan_judul.prodi) as nama_prodi')
+                'daftar_sidang_skripsi.id',
+                'daftar_sidang_skripsi.id as daftar_sidang_skripsi_id',
+                'daftar_sidang_skripsi.nim',
+                'daftar_sidang_skripsi.nama as nama_mhs',
+                'daftar_sidang_skripsi.nama',
+                'daftar_sidang_skripsi.prodi_id',
+                'daftar_sidang_skripsi.judul_skripsi',
+                'daftar_sidang_skripsi.judul_skripsi as judul_proposal_skripsi',
+                'daftar_sidang_skripsi.pembimbing1',
+                'daftar_sidang_skripsi.pembimbing2',
+                'daftar_sidang_skripsi.pembimbing1 as dosen_penasehat',
+                'daftar_sidang_skripsi.periode_sidang',
+                DB::raw('COALESCE(prodi.nama, daftar_sidang_skripsi.prodi) as nama_prodi')
             );
 
-        $this->applyProdiScope($query, $loginProdi, $request->input('prodi_id'));
-        $this->applyGenderScope($query, $user);
+        $this->applyProdiScope($query, $loginProdi, $request->input('prodi_id'), 'daftar_sidang_skripsi');
 
         if ($request->filled('search')) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
-                $q->orWhere('pengajuan_judul.nim', 'LIKE', "%{$search}%")
-                  ->orWhere('pengajuan_judul.nama_mhs', 'LIKE', "%{$search}%")
-                  ->orWhere('pengajuan_judul.judul_proposal_skripsi', 'LIKE', "%{$search}%")
-                  ->orWhere('pengajuan_judul.dosen_penasehat', 'LIKE', "%{$search}%")
-                  ->orWhere('pengajuan_judul.prodi', 'LIKE', "%{$search}%")
+                $q->orWhere('daftar_sidang_skripsi.nim', 'LIKE', "%{$search}%")
+                  ->orWhere('daftar_sidang_skripsi.nama', 'LIKE', "%{$search}%")
+                  ->orWhere('daftar_sidang_skripsi.judul_skripsi', 'LIKE', "%{$search}%")
+                  ->orWhere('daftar_sidang_skripsi.pembimbing1', 'LIKE', "%{$search}%")
+                  ->orWhere('daftar_sidang_skripsi.pembimbing2', 'LIKE', "%{$search}%")
+                  ->orWhere('daftar_sidang_skripsi.prodi', 'LIKE', "%{$search}%")
                   ->orWhere('prodi.nama', 'LIKE', "%{$search}%");
             });
         }
 
-        $result = $query->orderBy('pengajuan_judul.id', 'desc')->get();
+        $result = $query->orderBy('daftar_sidang_skripsi.id', 'desc')->get();
 
         return response()->json([
             'status'  => true,
             'data'    => $result,
-            'message' => 'Data mahasiswa pengajuan judul berhasil diambil',
+            'message' => 'Data mahasiswa daftar sidang skripsi berhasil diambil',
         ]);
     }
 
@@ -106,12 +137,7 @@ class JadwalSidangController extends Controller
 
         $query = JadwalSidang::query()->withCount([
             'mahasiswaSidang' => function ($q) use ($loginProdi, $user) {
-                if ($loginProdi || (strtolower($user?->level?->nama ?? '') !== 'admin' && in_array($user?->jenis_kelamin, ['L', 'P'], true))) {
-                    $q->whereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user) {
-                        $this->applyProdiScope($pj, $loginProdi);
-                        $this->applyGenderScope($pj, $user);
-                    });
-                }
+                $this->scopeMahasiswaSidangByUser($q, $loginProdi, $user);
             }
         ]);
 
@@ -119,6 +145,11 @@ class JadwalSidangController extends Controller
             $search = $request->search;
             $query->where(function ($q) use ($search) {
                 $q->where('tgl_sidang', 'LIKE', "%{$search}%")
+                  ->orWhereHas('mahasiswaSidang.daftarSidangSkripsi', function ($sub) use ($search) {
+                      $sub->where('nama', 'LIKE', "%{$search}%")
+                          ->orWhere('nim', 'LIKE', "%{$search}%")
+                          ->orWhere('judul_skripsi', 'LIKE', "%{$search}%");
+                  })
                   ->orWhereHas('mahasiswaSidang.pengajuanJudul', function ($sub) use ($search) {
                       $sub->where('nama_mhs', 'LIKE', "%{$search}%")
                           ->orWhere('nim', 'LIKE', "%{$search}%")
@@ -154,19 +185,22 @@ class JadwalSidangController extends Controller
 
         try {
             $validator = Validator::make($request->all(), [
-                'tgl_sidang'                     => 'required|date|unique:jadwal_sidang,tgl_sidang',
-                'semester'                       => 'nullable|string|max:100',
-                'tempat'                         => 'nullable|string|max:255',
-                'pengajuan_judul_ids'            => 'nullable|array',
-                'pengajuan_judul_ids.*'          => 'exists:pengajuan_judul,id',
-                'peserta'                        => 'nullable|array',
-                'peserta.*.pengajuan_judul_id'   => 'required|exists:pengajuan_judul,id',
-                'peserta.*.ketua_sidang'         => 'nullable|string|max:255',
-                'peserta.*.penguji_1'            => 'nullable|string|max:255',
-                'peserta.*.penguji_2'            => 'nullable|string|max:255',
-                'peserta.*.jam'                  => 'nullable|string|max:50',
-                'peserta.*.tempat'               => 'nullable|string|max:255',
-                'peserta.*.ruang'                => 'nullable|string|max:50',
+                'tgl_sidang'                       => 'required|date|unique:jadwal_sidang,tgl_sidang',
+                'semester'                         => 'nullable|string|max:100',
+                'tempat'                           => 'nullable|string|max:255',
+                'daftar_sidang_skripsi_ids'        => 'nullable|array',
+                'daftar_sidang_skripsi_ids.*'      => 'exists:daftar_sidang_skripsi,id',
+                'pengajuan_judul_ids'              => 'nullable|array',
+                'pengajuan_judul_ids.*'            => 'exists:pengajuan_judul,id',
+                'peserta'                          => 'nullable|array',
+                'peserta.*.daftar_sidang_skripsi_id' => 'nullable|exists:daftar_sidang_skripsi,id',
+                'peserta.*.pengajuan_judul_id'     => 'nullable|exists:pengajuan_judul,id',
+                'peserta.*.ketua_sidang'           => 'nullable|string|max:255',
+                'peserta.*.penguji_1'              => 'nullable|string|max:255',
+                'peserta.*.penguji_2'              => 'nullable|string|max:255',
+                'peserta.*.jam'                    => 'nullable|string|max:50',
+                'peserta.*.tempat'                 => 'nullable|string|max:255',
+                'peserta.*.ruang'                  => 'nullable|string|max:50',
             ], [
                 'tgl_sidang.unique' => 'Tanggal sidang sudah digunakan pada jadwal lain.',
             ]);
@@ -191,23 +225,7 @@ class JadwalSidangController extends Controller
                     'status'     => 'pending',
                 ]);
 
-                $pesertaMap = $this->normalizePesertaPayload($validated);
-                foreach ($pesertaMap as $pjId => $item) {
-                    MahasiswaSidang::updateOrCreate(
-                        [
-                            'jadwal_sidang_id'   => $jadwal->id,
-                            'pengajuan_judul_id' => $pjId,
-                        ],
-                        [
-                            'ketua_sidang' => $item['ketua_sidang'] ?? null,
-                            'penguji_1'    => $item['penguji_1'] ?? null,
-                            'penguji_2'    => $item['penguji_2'] ?? null,
-                            'jam'          => $item['jam'] ?? null,
-                            'tempat'       => $item['tempat'] ?? null,
-                            'ruang'        => $item['ruang'] ?? null,
-                        ]
-                    );
-                }
+                $this->syncPesertaRecords($jadwal, $validated);
 
                 return $jadwal;
             });
@@ -226,7 +244,7 @@ class JadwalSidangController extends Controller
                 Log::warning('Dispatch UploudSuratToDrive JadwalSidang store gagal: ' . $driveEx->getMessage());
             }
 
-            $jadwal->load('mahasiswaSidang.pengajuanJudul');
+            $jadwal->load(['mahasiswaSidang.daftarSidangSkripsi', 'mahasiswaSidang.pengajuanJudul']);
 
             return response()->json([
                 'status'  => true,
@@ -249,13 +267,8 @@ class JadwalSidangController extends Controller
 
         $jadwal = JadwalSidang::with([
             'mahasiswaSidang' => function ($q) use ($loginProdi, $user) {
-                if ($loginProdi || (strtolower($user?->level?->nama ?? '') !== 'admin' && in_array($user?->jenis_kelamin, ['L', 'P'], true))) {
-                    $q->whereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user) {
-                        $this->applyProdiScope($pj, $loginProdi);
-                        $this->applyGenderScope($pj, $user);
-                    });
-                }
-                $q->with('pengajuanJudul.prodiRel');
+                $this->scopeMahasiswaSidangByUser($q, $loginProdi, $user);
+                $q->with(['daftarSidangSkripsi.prodiRel', 'pengajuanJudul.prodiRel']);
             },
         ])->find($id);
 
@@ -289,19 +302,22 @@ class JadwalSidangController extends Controller
             }
 
             $validator = Validator::make($request->all(), [
-                'tgl_sidang'                     => ['required', 'date', Rule::unique('jadwal_sidang', 'tgl_sidang')->ignore($id)],
-                'semester'                       => 'nullable|string|max:100',
-                'tempat'                         => 'nullable|string|max:255',
-                'pengajuan_judul_ids'            => 'nullable|array',
-                'pengajuan_judul_ids.*'          => 'exists:pengajuan_judul,id',
-                'peserta'                        => 'nullable|array',
-                'peserta.*.pengajuan_judul_id'   => 'required|exists:pengajuan_judul,id',
-                'peserta.*.ketua_sidang'         => 'nullable|string|max:255',
-                'peserta.*.penguji_1'            => 'nullable|string|max:255',
-                'peserta.*.penguji_2'            => 'nullable|string|max:255',
-                'peserta.*.jam'                  => 'nullable|string|max:50',
-                'peserta.*.tempat'               => 'nullable|string|max:255',
-                'peserta.*.ruang'                => 'nullable|string|max:50',
+                'tgl_sidang'                       => ['required', 'date', Rule::unique('jadwal_sidang', 'tgl_sidang')->ignore($id)],
+                'semester'                         => 'nullable|string|max:100',
+                'tempat'                           => 'nullable|string|max:255',
+                'daftar_sidang_skripsi_ids'        => 'nullable|array',
+                'daftar_sidang_skripsi_ids.*'      => 'exists:daftar_sidang_skripsi,id',
+                'pengajuan_judul_ids'              => 'nullable|array',
+                'pengajuan_judul_ids.*'            => 'exists:pengajuan_judul,id',
+                'peserta'                          => 'nullable|array',
+                'peserta.*.daftar_sidang_skripsi_id' => 'nullable|exists:daftar_sidang_skripsi,id',
+                'peserta.*.pengajuan_judul_id'     => 'nullable|exists:pengajuan_judul,id',
+                'peserta.*.ketua_sidang'           => 'nullable|string|max:255',
+                'peserta.*.penguji_1'              => 'nullable|string|max:255',
+                'peserta.*.penguji_2'              => 'nullable|string|max:255',
+                'peserta.*.jam'                    => 'nullable|string|max:50',
+                'peserta.*.tempat'                 => 'nullable|string|max:255',
+                'peserta.*.ruang'                  => 'nullable|string|max:50',
             ], [
                 'tgl_sidang.unique' => 'Tanggal sidang sudah digunakan pada jadwal lain.',
             ]);
@@ -331,39 +347,8 @@ class JadwalSidangController extends Controller
                     'status'        => 'pending',
                 ]);
 
-                if ($request->has('peserta') || $request->has('pengajuan_judul_ids')) {
-                    $pesertaMap = $this->normalizePesertaPayload($validated);
-                    $ids = array_keys($pesertaMap);
-
-                    // Hanya sinkronkan mahasiswa dalam cakupan prodi/gender user agar tidak menimpa peserta prodi lain
-                    $deleteQuery = MahasiswaSidang::where('jadwal_sidang_id', $jadwal->id);
-                    if (!empty($ids)) {
-                        $deleteQuery->whereNotIn('pengajuan_judul_id', $ids);
-                    }
-                    if ($loginProdi || (strtolower($user?->level?->nama ?? '') !== 'admin' && in_array($user?->jenis_kelamin, ['L', 'P'], true))) {
-                        $deleteQuery->whereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user) {
-                            $this->applyProdiScope($pj, $loginProdi);
-                            $this->applyGenderScope($pj, $user);
-                        });
-                    }
-                    $deleteQuery->delete();
-
-                    foreach ($pesertaMap as $pjId => $item) {
-                        MahasiswaSidang::updateOrCreate(
-                            [
-                                'jadwal_sidang_id'   => $jadwal->id,
-                                'pengajuan_judul_id' => $pjId,
-                            ],
-                            [
-                                'ketua_sidang' => $item['ketua_sidang'] ?? null,
-                                'penguji_1'    => $item['penguji_1'] ?? null,
-                                'penguji_2'    => $item['penguji_2'] ?? null,
-                                'jam'          => $item['jam'] ?? null,
-                                'tempat'       => $item['tempat'] ?? null,
-                                'ruang'        => $item['ruang'] ?? null,
-                            ]
-                        );
-                    }
+                if ($request->has('peserta') || $request->has('daftar_sidang_skripsi_ids') || $request->has('pengajuan_judul_ids')) {
+                    $this->syncPesertaRecords($jadwal, $validated, $loginProdi, $user, true);
                 }
             });
 
@@ -480,13 +465,8 @@ class JadwalSidangController extends Controller
     {
         $jadwal->load([
             'mahasiswaSidang' => function ($q) use ($loginProdi, $user) {
-                if ($loginProdi || (strtolower($user?->level?->nama ?? '') !== 'admin' && in_array($user?->jenis_kelamin, ['L', 'P'], true))) {
-                    $q->whereHas('pengajuanJudul', function ($pj) use ($loginProdi, $user) {
-                        $this->applyProdiScope($pj, $loginProdi);
-                        $this->applyGenderScope($pj, $user);
-                    });
-                }
-                $q->with('pengajuanJudul.prodiRel')
+                $this->scopeMahasiswaSidangByUser($q, $loginProdi, $user);
+                $q->with(['daftarSidangSkripsi.prodiRel', 'pengajuanJudul.prodiRel'])
                   ->orderByRaw("COALESCE(ruang, '1') asc")
                   ->orderByRaw("COALESCE(jam, '') asc")
                   ->orderBy('id', 'asc');
@@ -522,7 +502,8 @@ class JadwalSidangController extends Controller
             }
         }
 
-        $firstProdi = $loginProdi ?: ($jadwal->mahasiswaSidang->first()?->pengajuanJudul?->prodiRel);
+        $firstMs = $jadwal->mahasiswaSidang->first();
+        $firstProdi = $loginProdi ?: ($firstMs?->daftarSidangSkripsi?->prodiRel ?? $firstMs?->pengajuanJudul?->prodiRel);
         $fakultasProdiTitle = '';
         if ($firstProdi) {
             $fak = DB::table('fakultas_prodi')
@@ -554,11 +535,11 @@ class JadwalSidangController extends Controller
         $groupsMap = [];
         foreach ($jadwal->mahasiswaSidang as $ms) {
             $pj = $ms->pengajuanJudul;
-            if (!$pj) {
+            $dss = $ms->daftarSidangSkripsi ?: ($pj ? $daftarSidangByNim->get($pj->nim) : null);
+            if (!$dss && !$pj) {
                 continue;
             }
 
-            $dss = $daftarSidangByNim->get($pj->nim);
             $tempat = trim((string) ($ms->tempat ?: ($jadwal->tempat ?: '')));
             $ruang = trim((string) ($ms->ruang ?: '1'));
             $groupKey = $tempat . '||' . $ruang;
@@ -573,15 +554,15 @@ class JadwalSidangController extends Controller
 
             $groupsMap[$groupKey]['rows'][] = [
                 'jam'       => $ms->jam ?: '',
-                'nama'      => $pj->nama_mhs,
-                'nim'       => $pj->nim,
+                'nama'      => $dss?->nama ?: ($pj?->nama_mhs ?? ''),
+                'nim'       => $dss?->nim ?: ($pj?->nim ?? ''),
                 'no_hp'     => $dss?->no_hp ?? $dss?->no_wa ?? '',
-                'p1'        => $dss?->pembimbing1 ?: ($pj->dosen_penasehat ?: ''),
+                'p1'        => $dss?->pembimbing1 ?: ($pj?->dosen_penasehat ?? ''),
                 'p2'        => $dss?->pembimbing2 ?: '',
                 'ks'        => $ms->ketua_sidang ?: '',
                 'penguji_1' => $ms->penguji_1 ?: '',
                 'penguji_2' => $ms->penguji_2 ?: '',
-                'judul'     => $dss?->judul_skripsi ?: $pj->judul_proposal_skripsi,
+                'judul'     => $dss?->judul_skripsi ?: ($pj?->judul_proposal_skripsi ?? ''),
             ];
         }
 
@@ -607,35 +588,113 @@ class JadwalSidangController extends Controller
         ];
     }
 
-    private function normalizePesertaPayload(array $validated): array
+    private function syncPesertaRecords(
+        JadwalSidang $jadwal,
+        array $validated,
+        ?Prodi $loginProdi = null,
+        $user = null,
+        bool $deleteUnselected = false
+    ): void {
+        $items = $this->normalizePesertaList($validated);
+
+        if ($deleteUnselected) {
+            $dssIds = array_values(array_filter(array_column($items, 'daftar_sidang_skripsi_id')));
+            $pjIds = array_values(array_filter(array_column($items, 'pengajuan_judul_id')));
+
+            $deleteQuery = MahasiswaSidang::where('jadwal_sidang_id', $jadwal->id);
+            if (!empty($dssIds) || !empty($pjIds)) {
+                $deleteQuery->where(function ($q) use ($dssIds, $pjIds) {
+                    if (!empty($dssIds)) {
+                        $q->where(function ($sub) use ($dssIds) {
+                            $sub->whereNotNull('daftar_sidang_skripsi_id')
+                                ->whereNotIn('daftar_sidang_skripsi_id', $dssIds);
+                        });
+                    }
+                    if (!empty($pjIds)) {
+                        $q->orWhere(function ($sub) use ($pjIds) {
+                            $sub->whereNull('daftar_sidang_skripsi_id')
+                                ->whereNotIn('pengajuan_judul_id', $pjIds);
+                        });
+                    }
+                });
+            }
+            $this->scopeMahasiswaSidangByUser($deleteQuery, $loginProdi, $user);
+            $deleteQuery->delete();
+        }
+
+        foreach ($items as $item) {
+            $dssId = $item['daftar_sidang_skripsi_id'] ?? null;
+            $pjId = $item['pengajuan_judul_id'] ?? null;
+
+            if ($dssId && !$pjId) {
+                $dss = DaftarSidangSkripsi::find($dssId);
+                if ($dss && !empty($dss->nim)) {
+                    $pjId = PengajuanJudul::where('nim', $dss->nim)->latest('id')->value('id');
+                }
+            }
+
+            $matchKeys = ['jadwal_sidang_id' => $jadwal->id];
+            if ($dssId) {
+                $matchKeys['daftar_sidang_skripsi_id'] = $dssId;
+            } elseif ($pjId) {
+                $matchKeys['pengajuan_judul_id'] = $pjId;
+            } else {
+                continue;
+            }
+
+            MahasiswaSidang::updateOrCreate($matchKeys, [
+                'pengajuan_judul_id' => $pjId,
+                'ketua_sidang'       => $item['ketua_sidang'] ?? null,
+                'penguji_1'          => $item['penguji_1'] ?? null,
+                'penguji_2'          => $item['penguji_2'] ?? null,
+                'jam'                => $item['jam'] ?? null,
+                'tempat'             => $item['tempat'] ?? null,
+                'ruang'              => $item['ruang'] ?? null,
+            ]);
+        }
+    }
+
+    private function normalizePesertaList(array $validated): array
     {
-        $map = [];
+        $list = [];
 
         if (!empty($validated['peserta']) && is_array($validated['peserta'])) {
             foreach ($validated['peserta'] as $item) {
-                $pjId = (int) ($item['pengajuan_judul_id'] ?? 0);
-                if ($pjId > 0) {
-                    $map[$pjId] = [
-                        'ketua_sidang' => $item['ketua_sidang'] ?? null,
-                        'penguji_1'    => $item['penguji_1'] ?? null,
-                        'penguji_2'    => $item['penguji_2'] ?? null,
-                        'jam'          => $item['jam'] ?? null,
-                        'tempat'       => $item['tempat'] ?? null,
-                        'ruang'        => $item['ruang'] ?? null,
+                $dssId = !empty($item['daftar_sidang_skripsi_id']) ? (int) $item['daftar_sidang_skripsi_id'] : null;
+                $pjId = !empty($item['pengajuan_judul_id']) ? (int) $item['pengajuan_judul_id'] : null;
+                if ($dssId || $pjId) {
+                    $list[] = [
+                        'daftar_sidang_skripsi_id' => $dssId,
+                        'pengajuan_judul_id'       => $pjId,
+                        'ketua_sidang'             => $item['ketua_sidang'] ?? null,
+                        'penguji_1'                => $item['penguji_1'] ?? null,
+                        'penguji_2'                => $item['penguji_2'] ?? null,
+                        'jam'                      => $item['jam'] ?? null,
+                        'tempat'                   => $item['tempat'] ?? null,
+                        'ruang'                    => $item['ruang'] ?? null,
                     ];
                 }
             }
-            return $map;
+            return $list;
+        }
+
+        if (!empty($validated['daftar_sidang_skripsi_ids']) && is_array($validated['daftar_sidang_skripsi_ids'])) {
+            foreach (array_unique(array_map('intval', $validated['daftar_sidang_skripsi_ids'])) as $dssId) {
+                if ($dssId > 0) {
+                    $list[] = ['daftar_sidang_skripsi_id' => $dssId];
+                }
+            }
+            return $list;
         }
 
         if (!empty($validated['pengajuan_judul_ids']) && is_array($validated['pengajuan_judul_ids'])) {
             foreach (array_unique(array_map('intval', $validated['pengajuan_judul_ids'])) as $pjId) {
                 if ($pjId > 0) {
-                    $map[$pjId] = [];
+                    $list[] = ['pengajuan_judul_id' => $pjId];
                 }
             }
         }
 
-        return $map;
+        return $list;
     }
 }

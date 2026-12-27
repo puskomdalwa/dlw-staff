@@ -22,4 +22,9 @@ class MahasiswaSidang extends Model
     {
         return $this->belongsTo(PengajuanJudul::class, 'pengajuan_judul_id');
     }
+
+    public function daftarSidangSkripsi()
+    {
+        return $this->belongsTo(DaftarSidangSkripsi::class, 'daftar_sidang_skripsi_id');
+    }
 }

@@ -396,15 +396,15 @@ export default defineComponent({
                       <div>{{ ms.jam || "-" }}</div>
                       <small class="text-muted">Ruang {{ ms.ruang || "1" }}</small>
                     </td>
-                    <td>{{ ms.pengajuan_judul?.nim || "-" }}</td>
-                    <td>{{ ms.pengajuan_judul?.nama_mhs || "-" }}</td>
-                    <td>{{ ms.pengajuan_judul?.prodi_rel?.nama || ms.pengajuan_judul?.prodi || "-" }}</td>
+                    <td>{{ ms.daftar_sidang_skripsi?.nim || ms.pengajuan_judul?.nim || "-" }}</td>
+                    <td>{{ ms.daftar_sidang_skripsi?.nama || ms.pengajuan_judul?.nama_mhs || "-" }}</td>
+                    <td>{{ ms.daftar_sidang_skripsi?.prodi_rel?.nama || ms.daftar_sidang_skripsi?.prodi || ms.pengajuan_judul?.prodi_rel?.nama || ms.pengajuan_judul?.prodi || "-" }}</td>
                     <td>
                       <div><small><strong>KS:</strong> {{ ms.ketua_sidang || "-" }}</small></div>
                       <div><small><strong>P1:</strong> {{ ms.penguji_1 || "-" }}</small></div>
                       <div><small><strong>P2:</strong> {{ ms.penguji_2 || "-" }}</small></div>
                     </td>
-                    <td>{{ ms.pengajuan_judul?.judul_proposal_skripsi || "-" }}</td>
+                    <td>{{ ms.daftar_sidang_skripsi?.judul_skripsi || ms.pengajuan_judul?.judul_proposal_skripsi || "-" }}</td>
                   </tr>
                 </tbody>
               </table>
