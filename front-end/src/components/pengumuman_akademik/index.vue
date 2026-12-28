@@ -27,6 +27,7 @@ const defaultForm = {
   tanggal: new Date().toISOString().slice(0, 10),
   isi: "",
   tanda_tangan_id: "" as string | number,
+  sebagai: "",
   petanda_tangan: "tidak",
 };
 
@@ -118,6 +119,7 @@ watch(
     form.tanggal = val.tanggal ? val.tanggal.slice(0, 10) : new Date().toISOString().slice(0, 10);
     form.petanda_tangan = val.petanda_tangan ?? "tidak";
     form.tanda_tangan_id = val.tanda_tangan_id ?? "";
+    form.sebagai = val.sebagai ?? "";
     form.no_surat = val.no_surat ?? extractNo(val.nomor_surat ?? "");
 
     isLoadingData.value = false;
@@ -129,6 +131,15 @@ onMounted(() => {
   getJenisSurat();
   getTandaTangan();
 });
+
+watch(
+  () => form.tanda_tangan_id,
+  (val) => {
+    if (!val) {
+      form.sebagai = "";
+    }
+  }
+);
 
 const emit = defineEmits(["submit"]);
 
@@ -253,6 +264,23 @@ function submitForm() {
               </select>
               <div v-if="errors?.tanda_tangan_id" class="invalid-feedback">
                 {{ errors.tanda_tangan_id[0] }}
+              </div>
+            </div>
+
+            <!-- Sebagai (muncul jika petanda tangan dipilih) -->
+            <div class="col-xl-6 mt-2" v-if="form.tanda_tangan_id">
+              <label class="form-label fw-semibold">Sebagai:</label>
+              <div v-if="isLoadingData" class="skeleton-input"></div>
+              <input
+                v-else
+                type="text"
+                v-model="form.sebagai"
+                class="form-control"
+                :class="{ 'is-invalid': errors?.sebagai }"
+                placeholder="Contoh: Kepala BAAK / Dekan Fakultas..."
+              />
+              <div v-if="errors?.sebagai" class="invalid-feedback">
+                {{ errors.sebagai[0] }}
               </div>
             </div>
 

@@ -25,6 +25,7 @@ export default defineComponent({
       tanggal: "",
       isi: "",
       tanda_tangan_id: "",
+      sebagai: "",
       petanda_tangan: "tidak",
     });
 
@@ -45,6 +46,7 @@ export default defineComponent({
             tanggal: data.tanggal ? data.tanggal.slice(0, 10) : "",
             isi: data.isi || "",
             tanda_tangan_id: data.tanda_tangan_id || "",
+            sebagai: data.sebagai || "",
             petanda_tangan: data.petanda_tangan || "tidak",
           };
         } else {

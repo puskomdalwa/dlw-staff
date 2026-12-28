@@ -67,6 +67,7 @@ class PengumumanAkademikController extends Controller
                 'tempat' => 'nullable|string|max:100',
                 'tanggal' => 'required|date',
                 'tanda_tangan_id' => 'nullable|exists:tanda_tangan,id',
+                'sebagai' => 'nullable|string|max:255',
                 'petanda_tangan' => 'nullable|in:ya,tidak,stempel',
                 'ketua' => 'nullable|string|max:255',
                 'nidn' => 'nullable|string|max:255',
@@ -103,6 +104,7 @@ class PengumumanAkademikController extends Controller
             $pengumuman->tempat = $validate['tempat'] ?? 'Pasuruan';
             $pengumuman->tanggal = $validate['tanggal'];
             $pengumuman->tanda_tangan_id = $tandaTanganId;
+            $pengumuman->sebagai = !empty($validate['tanda_tangan_id']) && !empty($validate['sebagai']) ? $validate['sebagai'] : null;
             $pengumuman->petanda_tangan = $validate['petanda_tangan'] ?? 'tidak';
             $pengumuman->user_id = Auth::user()->id;
             $pengumuman->jenis_kelamin = Auth::user()->jenis_kelamin;
@@ -198,6 +200,7 @@ class PengumumanAkademikController extends Controller
                 'tempat' => 'nullable|string|max:100',
                 'tanggal' => 'required|date',
                 'tanda_tangan_id' => 'nullable|exists:tanda_tangan,id',
+                'sebagai' => 'nullable|string|max:255',
                 'petanda_tangan' => 'nullable|in:ya,tidak,stempel',
                 'ketua' => 'nullable|string|max:255',
                 'nidn' => 'nullable|string|max:255',
@@ -235,6 +238,7 @@ class PengumumanAkademikController extends Controller
             $pengumuman->tempat = $validate['tempat'] ?? 'Pasuruan';
             $pengumuman->tanggal = $validate['tanggal'];
             $pengumuman->tanda_tangan_id = $tandaTanganId;
+            $pengumuman->sebagai = !empty($validate['tanda_tangan_id']) && !empty($validate['sebagai']) ? $validate['sebagai'] : null;
             $pengumuman->petanda_tangan = $validate['petanda_tangan'] ?? 'tidak';
             $pengumuman->drive_file_id = null;
             $pengumuman->drive_link = null;
@@ -448,6 +452,7 @@ class PengumumanAkademikController extends Controller
             'tanggal' => SuratService::formatTanggalIndonesian($pengumuman->tanggal),
             'ketua' => $pengumuman->ketua,
             'nidn' => $pengumuman->nidn,
+            'sebagai' => $pengumuman->sebagai,
             'nama_penandatangan' => $namaPenandatangan,
             'nidn_penandatangan' => $nidnPenandatangan,
             'ttd' => $ttdBase64,

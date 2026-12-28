@@ -191,7 +191,7 @@
             <td width="55%"></td>
             <td width="45%" style="text-align: center; vertical-align: top;">
                 <div>{{ $tempat }}, {{ $tanggal }}</div>
-                <div>Kepala BAAK</div>
+                <div>{{ !empty($sebagai) ? $sebagai : 'Kepala BAAK' }}</div>
 
                 <!-- AREA TTD & STEMPEL -->
                 @if($petanda_tangan == 'ya' && !empty($ttd))
