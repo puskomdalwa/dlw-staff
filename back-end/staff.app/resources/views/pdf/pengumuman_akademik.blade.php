@@ -204,6 +204,7 @@
     $finalNidn   = !empty($nidn) ? $nidn : (!empty($nidn_penandatangan) ? $nidn_penandatangan : null);
     if (empty($finalKepala) || empty($finalNidn)) {
         $fallback = \App\Services\SuratService::resolveSigner('PA', [
+            'tanda_tangan_id' => $tanda_tangan_id ?? null,
             'ketua' => $finalKepala,
             'nidn'  => $finalNidn,
         ]);

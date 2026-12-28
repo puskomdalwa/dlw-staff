@@ -246,8 +246,9 @@ class PengumumanAkademikController extends Controller
                 'ketua' => $validate['ketua'] ?? null,
                 'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? null),
             ]);
-            $pengumuman->ketua = $signer['ketua'] ?? $pengumuman->ketua;
-            $pengumuman->nidn = $signer['nidn'] ?? $pengumuman->nidn;
+            $tandaTanganChanged = !empty($validate['tanda_tangan_id']) && (int) $validate['tanda_tangan_id'] !== (int) $pengumuman->getOriginal('tanda_tangan_id');
+            $pengumuman->ketua = $signer['ketua'] ?? ($tandaTanganChanged ? null : $pengumuman->ketua);
+            $pengumuman->nidn = $signer['nidn'] ?? ($tandaTanganChanged || !empty($validate['tanda_tangan_id']) ? null : $pengumuman->nidn);
             $pengumuman->save();
 
             if (!empty($oldDriveFileId)) {
@@ -452,6 +453,7 @@ class PengumumanAkademikController extends Controller
             'tanggal' => SuratService::formatTanggalIndonesian($pengumuman->tanggal),
             'ketua' => $pengumuman->ketua,
             'nidn' => $pengumuman->nidn,
+            'tanda_tangan_id' => $pengumuman->tanda_tangan_id,
             'sebagai' => $pengumuman->sebagai,
             'nama_penandatangan' => $namaPenandatangan,
             'nidn_penandatangan' => $nidnPenandatangan,
