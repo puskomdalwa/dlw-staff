@@ -406,12 +406,17 @@ class PengumumanAkademikController extends Controller
             $ttdRecord = TandaTangan::first();
         }
 
+        $sjByTtd = !empty($pengumuman->tanda_tangan_id)
+            ? SettingJabatan::where('tanda_tangan_id', $pengumuman->tanda_tangan_id)->first()
+            : null;
+        $fallbackNidn = $sjByTtd?->nidn ?: ($ttdRecord?->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : ''));
+
         if (!empty($pengumuman->ketua)) {
             $namaPenandatangan = $pengumuman->ketua;
-            $nidnPenandatangan = $pengumuman->nidn ?: ($ttdRecord?->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : ''));
+            $nidnPenandatangan = $pengumuman->nidn ?: $fallbackNidn;
         } elseif ($ttdRecord) {
             $namaPenandatangan = $ttdRecord->nama;
-            $nidnPenandatangan = $ttdRecord->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : '');
+            $nidnPenandatangan = $fallbackNidn;
         }
 
         if ($ttdRecord) {

@@ -248,6 +248,19 @@ class SuratService
             $ttd = \App\Models\TandaTangan::find($tandaTanganId);
             if ($ttd) {
                 $ketua = $ttd->nama;
+                if (empty($nidn) && !empty($ttd->nidn)) {
+                    $nidn = $ttd->nidn;
+                }
+            }
+        }
+
+        if ($tandaTanganId && empty($nidn)) {
+            $sjByTtd = \App\Models\SettingJabatan::where('tanda_tangan_id', $tandaTanganId)
+                ->whereNotNull('nidn')
+                ->where('nidn', '!=', '')
+                ->first();
+            if ($sjByTtd) {
+                $nidn = $sjByTtd->nidn;
             }
         }
 
@@ -272,7 +285,7 @@ class SuratService
                 if (empty($ketua) && $sj->tandaTangan) {
                     $ketua = $sj->tandaTangan->nama;
                 }
-                if (empty($nidn) && !empty($sj->nidn)) {
+                if (empty($nidn) && !empty($sj->nidn) && (empty($tandaTanganId) || (int) $sj->tanda_tangan_id === (int) $tandaTanganId)) {
                     $nidn = $sj->nidn;
                 }
             }
