@@ -220,8 +220,11 @@
                     <div class="nama-ttd" style="margin-top:4px;">
                         <strong style="text-decoration: underline;">{{ $finalKprodi }}</strong>
                     </div>
-                    @if(!empty($nidn_dosen))
-                    <div style="margin-top:2px; font-size:10pt;">NIDN. {{ $nidn_dosen }}</div>
+                    @php
+                        $displayNidn = !empty($nidn_dekan) ? $nidn_dekan : ($nidn_dosen ?? '');
+                    @endphp
+                    @if(!empty($displayNidn))
+                    <div style="margin-top:2px; font-size:10pt;">NIDN. {{ $displayNidn }}</div>
                     @endif
                 </td>
             </tr>

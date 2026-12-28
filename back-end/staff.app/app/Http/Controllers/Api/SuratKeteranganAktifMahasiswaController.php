@@ -552,7 +552,7 @@ class SuratKeteranganAktifMahasiswaController extends Controller
             'nidn_kprodi' => $finalNidn,
             'dekan' => $finalPejabat,
             'fakultas' => $data->fakultas,
-            'nidn_dekan' => $finalNidn,
+            'nidn_dekan' => !empty($data->nidn_dekan) ? $data->nidn_dekan : $finalNidn,
             'kode_dosen' => $kodeDosen,
             'nidn_dosen' => $nidnDosen,
             'kopBase64' => $kopBase64,
