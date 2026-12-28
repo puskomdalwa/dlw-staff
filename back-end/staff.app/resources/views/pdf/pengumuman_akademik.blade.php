@@ -147,16 +147,6 @@
         @endif
     </div>
 
-    @if(!empty($kepada))
-    <table style="width: 100%; margin-bottom: 15px; border-collapse: collapse;">
-        <tr>
-            <td style="width: 10%; vertical-align: top;">Kepada</td>
-            <td style="width: 3%; vertical-align: top;">:</td>
-            <td style="vertical-align: top;"><strong>{{ $kepada }}</strong></td>
-        </tr>
-    </table>
-    @endif
-
     <!-- ISI PENGUMUMAN -->
     @php
         $isHtml = ($isi != strip_tags($isi));

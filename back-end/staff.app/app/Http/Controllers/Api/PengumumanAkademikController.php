@@ -29,7 +29,7 @@ class PengumumanAkademikController extends Controller
             $query->where(function ($q) use ($search) {
                 $q->orWhere('nomor_surat', 'like', "%{$search}%")
                     ->orWhere('judul', 'like', "%{$search}%")
-                    ->orWhere('kepada', 'like', "%{$search}%")
+                    ->orWhere('sebagai', 'like', "%{$search}%")
                     ->orWhere('isi', 'like', "%{$search}%");
             });
         }
@@ -62,7 +62,6 @@ class PengumumanAkademikController extends Controller
             $validator = Validator::make($request->all(), [
                 'no_surat' => 'required|string|max:255|unique:nomor,nomor',
                 'judul' => 'nullable|string|max:255',
-                'kepada' => 'nullable|string|max:255',
                 'isi' => 'required|string',
                 'tempat' => 'nullable|string|max:100',
                 'tanggal' => 'required|date',
@@ -99,7 +98,6 @@ class PengumumanAkademikController extends Controller
             $pengumuman = new PengumumanAkademik();
             $pengumuman->nomor_surat = $formattedNoSurat;
             $pengumuman->judul = $validate['judul'] ?? null;
-            $pengumuman->kepada = !empty($validate['kepada']) ? $validate['kepada'] : null;
             $pengumuman->isi = $validate['isi'];
             $pengumuman->tempat = $validate['tempat'] ?? 'Pasuruan';
             $pengumuman->tanggal = $validate['tanggal'];
@@ -195,7 +193,6 @@ class PengumumanAkademikController extends Controller
             $validator = Validator::make($request->all(), [
                 'no_surat' => 'required|string|max:255',
                 'judul' => 'nullable|string|max:255',
-                'kepada' => 'nullable|string|max:255',
                 'isi' => 'required|string',
                 'tempat' => 'nullable|string|max:100',
                 'tanggal' => 'required|date',
@@ -233,7 +230,6 @@ class PengumumanAkademikController extends Controller
 
             $pengumuman->nomor_surat = $formattedNoSurat;
             $pengumuman->judul = $validate['judul'] ?? null;
-            $pengumuman->kepada = !empty($validate['kepada']) ? $validate['kepada'] : null;
             $pengumuman->isi = $validate['isi'];
             $pengumuman->tempat = $validate['tempat'] ?? 'Pasuruan';
             $pengumuman->tanggal = $validate['tanggal'];
@@ -446,7 +442,6 @@ class PengumumanAkademikController extends Controller
             'kopBase64' => $kopBase64,
             'nomor' => $pengumuman->nomor_surat,
             'judul' => $pengumuman->judul,
-            'kepada' => $pengumuman->kepada,
             'isi' => $pengumuman->isi,
             'tempat' => $pengumuman->tempat ?? 'Pasuruan',
             'tanggal' => SuratService::formatTanggalIndonesian($pengumuman->tanggal),
