@@ -111,6 +111,7 @@ class PengumumanAkademikController extends Controller
             $signer = \App\Services\SuratService::resolveSigner('PA', [
                 'prodi_id' => null,
                 'tanda_tangan_id' => $validate['tanda_tangan_id'] ?? null,
+                'sebagai' => $validate['sebagai'] ?? null,
                 'ketua' => $validate['ketua'] ?? null,
                 'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? null),
             ]);
@@ -243,6 +244,7 @@ class PengumumanAkademikController extends Controller
             $signer = \App\Services\SuratService::resolveSigner('PA', [
                 'prodi_id' => null,
                 'tanda_tangan_id' => $tandaTanganId,
+                'sebagai' => $pengumuman->sebagai,
                 'ketua' => $validate['ketua'] ?? null,
                 'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? null),
             ]);
@@ -410,7 +412,14 @@ class PengumumanAkademikController extends Controller
         $sjByTtd = !empty($pengumuman->tanda_tangan_id)
             ? SettingJabatan::where('tanda_tangan_id', $pengumuman->tanda_tangan_id)->first()
             : null;
-        $fallbackNidn = $sjByTtd?->nidn ?: ($ttdRecord?->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : ''));
+        if (!$sjByTtd && !empty($pengumuman->sebagai)) {
+            $sebagaiKey = strtoupper(preg_replace('/\s+/', '_', trim((string) $pengumuman->sebagai)));
+            $sjByTtd = SettingJabatan::whereRaw('UPPER(kunci_jabatan) = ?', [$sebagaiKey])->first();
+        }
+        $isBaakSigner = empty($pengumuman->tanda_tangan_id)
+            || ($settingBaak && (int) $pengumuman->tanda_tangan_id === (int) $settingBaak->tanda_tangan_id);
+        $fallbackNidn = $sjByTtd?->nidn
+            ?: ($ttdRecord?->nidn ?? ($isBaakSigner && $settingBaak && !empty($settingBaak->nidn) ? $settingBaak->nidn : ''));
 
         if (!empty($pengumuman->ketua)) {
             $namaPenandatangan = $pengumuman->ketua;

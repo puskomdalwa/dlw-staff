@@ -261,6 +261,15 @@ class SuratService
                 ->first();
             if ($sjByTtd) {
                 $nidn = $sjByTtd->nidn;
+            } elseif (!empty($params['sebagai'])) {
+                $sebagaiKey = strtoupper(preg_replace('/\s+/', '_', trim((string) $params['sebagai'])));
+                $sjBySebagai = \App\Models\SettingJabatan::whereRaw('UPPER(kunci_jabatan) = ?', [$sebagaiKey])
+                    ->whereNotNull('nidn')
+                    ->where('nidn', '!=', '')
+                    ->first();
+                if ($sjBySebagai) {
+                    $nidn = $sjBySebagai->nidn;
+                }
             }
         }
 
