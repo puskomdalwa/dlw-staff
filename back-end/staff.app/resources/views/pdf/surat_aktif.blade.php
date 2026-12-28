@@ -104,6 +104,7 @@
         if (!array_key_exists('nidn_dosen', get_defined_vars())) {
             $nidn_dosen = \App\Services\DosenService::resolveNidn($finalNidnKprodi, $dekan ?? $finalKprodi);
         }
+        $displayNidn = !empty($nidn_dekan) ? $nidn_dekan : ($nidn_dosen ?? '');
         @endphp
 
         <!-- DATA PEJABAT -->
@@ -116,7 +117,7 @@
             <tr>
                 <td>NIDN</td>
                 <td>:</td>
-                <td>{{ !empty($nidn_dosen) ? $nidn_dosen : '-' }}</td>
+                <td>{{ !empty($displayNidn) ? $displayNidn : '-' }}</td>
             </tr>
             <tr>
                 <td>Jabatan</td>
@@ -220,9 +221,6 @@
                     <div class="nama-ttd" style="margin-top:4px;">
                         <strong style="text-decoration: underline;">{{ $finalKprodi }}</strong>
                     </div>
-                    @php
-                        $displayNidn = !empty($nidn_dekan) ? $nidn_dekan : ($nidn_dosen ?? '');
-                    @endphp
                     @if(!empty($displayNidn))
                     <div style="margin-top:2px; font-size:10pt;">NIDN. {{ $displayNidn }}</div>
                     @endif
