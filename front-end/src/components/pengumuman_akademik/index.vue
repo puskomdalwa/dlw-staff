@@ -33,6 +33,7 @@ const defaultForm = {
 const form = reactive({ ...defaultForm });
 const isLoadingData = ref(false);
 const listJenisSurat = ref<any[]>([]);
+const listTandaTangan = ref<any[]>([]);
 
 function getRoman(num: number) {
   const roman: any = {
@@ -48,6 +49,17 @@ async function getJenisSurat() {
     if (response.success) {
       const data = response.data?.data || response.data;
       listJenisSurat.value = Array.isArray(data) ? data : [data];
+    }
+  } catch (error) {
+  }
+}
+
+async function getTandaTangan() {
+  try {
+    const response = await apiGet(`/get-all-tanda-tangan`);
+    if (response.success) {
+      const data = response.data?.data || response.data;
+      listTandaTangan.value = Array.isArray(data) ? data : data ? [data] : [];
     }
   } catch (error) {
   }
@@ -115,6 +127,7 @@ watch(
 
 onMounted(() => {
   getJenisSurat();
+  getTandaTangan();
 });
 
 const emit = defineEmits(["submit"]);
@@ -216,6 +229,30 @@ function submitForm() {
               </div>
               <div v-if="errors?.isi" class="text-danger fs-12 mt-1">
                 {{ errors.isi[0] }}
+              </div>
+            </div>
+
+            <!-- Petanda Tangan -->
+            <div class="col-xl-6 mt-2">
+              <label class="form-label fw-semibold">Petanda Tangan:</label>
+              <div v-if="isLoadingData" class="skeleton-input"></div>
+              <select
+                v-else
+                class="form-select"
+                :class="{ 'is-invalid': errors?.tanda_tangan_id }"
+                v-model="form.tanda_tangan_id"
+              >
+                <option value="">-- Pilih Petanda Tangan (Default BAAK) --</option>
+                <option
+                  v-for="ttd in listTandaTangan"
+                  :key="ttd.id"
+                  :value="Number(ttd.id)"
+                >
+                  {{ ttd.nama }}
+                </option>
+              </select>
+              <div v-if="errors?.tanda_tangan_id" class="invalid-feedback">
+                {{ errors.tanda_tangan_id[0] }}
               </div>
             </div>
 

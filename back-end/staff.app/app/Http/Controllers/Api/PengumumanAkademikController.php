@@ -242,12 +242,12 @@ class PengumumanAkademikController extends Controller
             
             $signer = \App\Services\SuratService::resolveSigner('PA', [
                 'prodi_id' => null,
-                'tanda_tangan_id' => $validate['tanda_tangan_id'] ?? $pengumuman->tanda_tangan_id ?? null,
-                'ketua' => $validate['ketua'] ?? $pengumuman->ketua ?? null,
-                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? $pengumuman->nidn ?? null),
+                'tanda_tangan_id' => $tandaTanganId,
+                'ketua' => $validate['ketua'] ?? null,
+                'nidn' => $validate['nidn'] ?? ($validate['nidn_kepala'] ?? null),
             ]);
-            $pengumuman->ketua = $signer['ketua'];
-            $pengumuman->nidn = $signer['nidn'];
+            $pengumuman->ketua = $signer['ketua'] ?? $pengumuman->ketua;
+            $pengumuman->nidn = $signer['nidn'] ?? $pengumuman->nidn;
             $pengumuman->save();
 
             if (!empty($oldDriveFileId)) {
@@ -316,14 +316,13 @@ class PengumumanAkademikController extends Controller
                 return response()->json(['status' => false, 'message' => 'Data tidak ditemukan'], 404);
             }
 
-            // Ambil penandatangan dari setting_jabatan where kunci_jabatan = BAAK jika belum diset
-            $settingBaak = SettingJabatan::where('kunci_jabatan', 'BAAK')->first();
-            if ($settingBaak && $settingBaak->tanda_tangan_id) {
-                if (empty($pengumuman->tanda_tangan_id) || $pengumuman->tanda_tangan_id != $settingBaak->tanda_tangan_id) {
+            // Ambil penandatangan dari setting_jabatan where kunci_jabatan = BAAK hanya jika belum diset
+            if (empty($pengumuman->tanda_tangan_id)) {
+                $settingBaak = SettingJabatan::where('kunci_jabatan', 'BAAK')->first();
+                if ($settingBaak && $settingBaak->tanda_tangan_id) {
                     $pengumuman->tanda_tangan_id = $settingBaak->tanda_tangan_id;
                     $pengumuman->save();
 
-                    // Hapus file lokal lama agar di-regenerate dengan tanda tangan BAAK yang sesuai
                     if (!empty($pengumuman->local_path) && file_exists($pengumuman->local_path)) {
                         @unlink($pengumuman->local_path);
                         $pengumuman->local_path = null;
@@ -409,10 +408,10 @@ class PengumumanAkademikController extends Controller
 
         if (!empty($pengumuman->ketua)) {
             $namaPenandatangan = $pengumuman->ketua;
-            $nidnPenandatangan = $pengumuman->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : '');
+            $nidnPenandatangan = $pengumuman->nidn ?: ($ttdRecord?->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : ''));
         } elseif ($ttdRecord) {
             $namaPenandatangan = $ttdRecord->nama;
-            $nidnPenandatangan = ($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : ($ttdRecord->nidn ?? '');
+            $nidnPenandatangan = $ttdRecord->nidn ?? (($settingBaak && !empty($settingBaak->nidn)) ? $settingBaak->nidn : '');
         }
 
         if ($ttdRecord) {
