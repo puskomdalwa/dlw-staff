@@ -516,7 +516,7 @@ class SuratIzinPenelitianController extends Controller
             'ketua' => $data->ketua ?? null,
             'nidn' => $data->nidn ?? null,
             'nama_dekan' => !empty($data->ketua) ? $data->ketua : ($data->nama_dekan ?? $data->nama_ttd),
-            'nidn_dekan' => !empty($data->nidn) ? $data->nidn : $data->nidn_dekan,
+            'nidn_dekan' => !empty($data->nidn_dekan) ? $data->nidn_dekan : ($data->nidn ?? null),
             'prodi_name' => $data->prodi_name,
             'fakultas_name' => $data->fakultas_name,
             'kopBase64' => $kopBase64,

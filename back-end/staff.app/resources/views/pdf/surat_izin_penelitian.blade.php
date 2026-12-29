@@ -263,17 +263,19 @@
                 </table>
                 @php
                 $finalKepala = !empty($ketua) ? $ketua : (!empty($nama_dekan) ? $nama_dekan : null);
-                $finalNidn = !empty($nidn) ? $nidn : (!empty($nidn_dekan) ? $nidn_dekan : null);
+                $finalNidn = !empty($nidn_dekan) ? $nidn_dekan : (!empty($nidn) ? $nidn : null);
                 if (empty($finalKepala) || empty($finalNidn)) {
-                $fallback = \App\Services\SuratService::resolveSigner('SIP', [
-                'prodi_id' => $prodi_id ?? null,
-                'ketua' => $finalKepala,
-                'nidn' => $finalNidn
-                ]);
-                if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
-                if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
+                    $fallback = \App\Services\SuratService::resolveSigner('SIP', [
+                        'prodi_id' => $prodi_id ?? null,
+                        'ketua' => $finalKepala,
+                        'nidn' => $finalNidn
+                    ]);
+                    if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
+                    if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
                 }
-                $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+                if (empty($finalNidn)) {
+                    $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+                }
                 @endphp
                 <div class="nama-ttd" style="margin-top:4px;">
                     {{ $finalKepala }}
