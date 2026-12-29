@@ -289,7 +289,7 @@
 
 @php
     $finalKepala = !empty($ketua) ? $ketua : (!empty($nama_kepala) ? $nama_kepala : null);
-    $finalNidn   = !empty($nidn) ? $nidn : (!empty($nidn_kepala) ? $nidn_kepala : null);
+    $finalNidn   = !empty($nidn_dekan) ? $nidn_dekan : (!empty($nidn_kepala) ? $nidn_kepala : (!empty($nidn) ? $nidn : null));
     if (empty($finalKepala) || empty($finalNidn)) {
         $fallback = \App\Services\SuratService::resolveSigner('ST', [
             'prodi_id' => $prodi_id ?? null,
@@ -299,7 +299,9 @@
         if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
         if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
     }
-    $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+    if (empty($finalNidn)) {
+        $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+    }
 @endphp
                     <div class="text-bold text-underline">
                         {{ $finalKepala }}

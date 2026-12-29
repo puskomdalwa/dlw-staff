@@ -816,7 +816,7 @@ class SkYudisiumController extends Controller
                 'ketua'           => $sk->ketua,
                 'nidn'            => $sk->nidn,
                 'nama_dekan'      => !empty($sk->ketua) ? $sk->ketua : ($namaDekan ?: 'Dr. Abdul Kadir, M.Ag'),
-                'nidn_dekan'      => !empty($sk->nidn) ? $sk->nidn : ($nidnDekan ?: '2104087201'),
+                'nidn_dekan'      => !empty($nidnDekan) ? $nidnDekan : (!empty($sk->nidn) ? $sk->nidn : '2104087201'),
                 'kopBase64'       => $kopBase64,
                 'ttd'             => $tddBase64,
                 'stempel'         => $stempelBase64,

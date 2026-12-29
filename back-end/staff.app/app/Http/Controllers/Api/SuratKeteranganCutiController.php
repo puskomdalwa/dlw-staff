@@ -437,7 +437,7 @@ class SuratKeteranganCutiController extends Controller
             'ketua'             => $data->ketua,
             'nidn'              => $data->nidn,
             'dekan'             => !empty($data->ketua) ? $data->ketua : $data->dekan,
-            'nidn_dekan'        => !empty($data->nidn) ? $data->nidn : $data->nidn_dekan,
+            'nidn_dekan'        => !empty($data->nidn_dekan) ? $data->nidn_dekan : ($data->nidn ?? null),
             'fakultas'          => $data->fakultas,
             'kopBase64'         => $kopBase64,
             'stempel'           => $stempelBase64,

@@ -204,7 +204,7 @@
                 </table>
                 @php
     $finalKepala = !empty($ketua) ? $ketua : (!empty($dekan) ? $dekan : (!empty($nama_kepala) ? $nama_kepala : null));
-    $finalNidn   = !empty($nidn) ? $nidn : (!empty($nidn_dosen) ? $nidn_dosen : (!empty($nidn_kepala) ? $nidn_kepala : null));
+    $finalNidn   = !empty($nidn_dekan) ? $nidn_dekan : (!empty($nidn_dosen) ? $nidn_dosen : (!empty($nidn) ? $nidn : (!empty($nidn_kepala) ? $nidn_kepala : null)));
     if (empty($finalKepala) || empty($finalNidn)) {
         $fallback = \App\Services\SuratService::resolveSigner('SKM', [
             'prodi_id' => $prodi_id ?? null,
@@ -214,7 +214,9 @@
         if (empty($finalKepala)) $finalKepala = $fallback['ketua'] ?? '';
         if (empty($finalNidn)) $finalNidn = $fallback['nidn'] ?? '';
     }
-    $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+    if (empty($finalNidn)) {
+        $finalNidn = \App\Services\DosenService::resolveNidn($finalNidn, $finalKepala);
+    }
 @endphp
                 <div class="nama-ttd">
                     {{ $finalKepala }}
